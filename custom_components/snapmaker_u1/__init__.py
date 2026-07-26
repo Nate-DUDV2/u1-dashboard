@@ -134,7 +134,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         mapping = [t0, t1, t2, t3] + [0]*28 if multicolor else [t0, 1, 2, 3] + [0]*28
         base_url = f"http://{ip}:7125"
 
-        # REMOVED BROKEN MACRO CALLS - JSON UPLOAD IS ENOUGH
         task_data = {"auto_bed_leveling": bed, "time_lapse_camera": timelapse, "flow_calibrate": False, "extruder_map_table": mapping, "extruders_used": [True]*4}
         form = aiohttp.FormData()
         form.add_field('root', 'config')

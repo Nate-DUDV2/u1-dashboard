@@ -9,7 +9,9 @@ class SnapmakerUniversalEditor extends LitElement {
 
   render() {
     if (!this.hass || !this._config) return html``;
-    const entities = Object.keys(this.hass.states).filter(eid => eid.startsWith('sensor.') && eid.includes('_printer_state'));
+    
+    const entities = Object.keys(this.hass.states).filter(eid => eid.startsWith('sensor.') && eid.includes('snapmaker_u1') && eid.includes('_printer_state'));
+    const cameras = Object.keys(this.hass.states).filter(eid => eid.startsWith('camera.') && eid.includes('snapmaker_u1'));
     
     return html`
       <div class="card-config">
@@ -22,6 +24,25 @@ class SnapmakerUniversalEditor extends LitElement {
 
         <p style="font-size: 12px; color: var(--secondary-text-color); margin-top: 12px;">Custom Printer Name (Optional)</p>
         <input type="text" placeholder="e.g. Gantry Gourmet" .value=${this._config.name || ''} @input=${this._nameChanged} style="width: 100%; padding: 8px; background: var(--secondary-background-color); color: var(--primary-text-color); border: 1px solid var(--divider-color); border-radius: 4px; box-sizing: border-box;">
+
+        <p style="font-size: 12px; color: var(--secondary-text-color); margin-top: 16px;">Case Camera Entity</p>
+        <select @change=${this._caseCamChanged} style="width: 100%; padding: 8px; background: var(--secondary-background-color); color: var(--primary-text-color); border: 1px solid var(--divider-color); border-radius: 4px; box-sizing: border-box;">
+          <option value="">Select Case Camera...</option>
+          ${cameras.map(ent => html`<option value=${ent} ?selected=${this._config.case_cam === ent}>${ent}</option>`)}
+        </select>
+
+        <div style="margin-top: 16px; display: flex; align-items: center; gap: 8px; padding: 10px; background: rgba(0,0,0,0.2); border-radius: 6px; border: 1px solid var(--divider-color);">
+          <input type="checkbox" id="has_usb" .checked=${this._config.has_usb === true} @change=${this._usbToggleChanged} style="margin: 0; cursor: pointer; width: 16px; height: 16px;">
+          <label for="has_usb" style="font-size: 14px; color: var(--primary-text-color); cursor: pointer; font-weight: bold;">Enable USB Camera Toggle</label>
+        </div>
+
+        ${this._config.has_usb === true ? html`
+          <p style="font-size: 12px; color: var(--secondary-text-color); margin-top: 12px;">USB Camera Entity</p>
+          <select @change=${this._usbCamChanged} style="width: 100%; padding: 8px; background: var(--secondary-background-color); color: var(--primary-text-color); border: 1px solid var(--divider-color); border-radius: 4px; box-sizing: border-box;">
+            <option value="">Select USB Camera...</option>
+            ${cameras.map(ent => html`<option value=${ent} ?selected=${this._config.usb_cam === ent}>${ent}</option>`)}
+          </select>
+        ` : ''}
       </div>
     `;
   }
@@ -35,8 +56,26 @@ class SnapmakerUniversalEditor extends LitElement {
     if (!this._config || !this.hass) return;
     this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: { ...this._config, name: ev.target.value } }, bubbles: true, composed: true }));
   }
+
+  _caseCamChanged(ev) {
+    if (!this._config || !this.hass) return;
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: { ...this._config, case_cam: ev.target.value } }, bubbles: true, composed: true }));
+  }
+
+  _usbToggleChanged(ev) {
+    if (!this._config || !this.hass) return;
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: { ...this._config, has_usb: ev.target.checked } }, bubbles: true, composed: true }));
+  }
+
+  _usbCamChanged(ev) {
+    if (!this._config || !this.hass) return;
+    this.dispatchEvent(new CustomEvent("config-changed", { detail: { config: { ...this._config, usb_cam: ev.target.value } }, bubbles: true, composed: true }));
+  }
 }
-customElements.define("snapmaker-universal-editor", SnapmakerUniversalEditor);
+
+if (!customElements.get("snapmaker-universal-editor")) {
+  customElements.define("snapmaker-universal-editor", SnapmakerUniversalEditor);
+}
 
 // ==========================================
 // SHARED HELPER LOGIC
@@ -136,14 +175,22 @@ class SnapmakerBaseCard extends LitElement {
     if (!this.hass) return;
     const ipSafe = this._getIpSafe();
     const termId = Object.keys(this.hass.states).find(id => id.startsWith('text.') && id.includes(ipSafe));
+    
+    let payload = gcode;
+    let isMacro = gcode.includes('\n');
+    if (isMacro) {
+      const commands = gcode.split('\n').map(c => c.trim()).filter(c => c.length > 0);
+      payload = JSON.stringify({ commands: commands });
+    }
+
     if (termId) {
-      this.hass.callService('text', 'set_value', { entity_id: termId, value: gcode });
-      this._showToast("Command Sent", gcode);
+      this.hass.callService('text', 'set_value', { entity_id: termId, value: payload });
+      this._showToast("Command Sent", isMacro ? "Multi-line macro triggered" : gcode);
     } else {
       const ip = this._getIpFromEntity();
       try {
         await fetch(`http://${ip}:7125/printer/gcode/script?script=${encodeURIComponent(gcode)}`, { method: "POST" });
-        this._showToast("Command Sent", gcode);
+        this._showToast("Command Sent", isMacro ? "Macro Sent" : gcode);
       } catch(e) { this._showToast("Send Failed", "Terminal Entity Missing.", true); }
     }
   }
@@ -153,9 +200,16 @@ class SnapmakerBaseCard extends LitElement {
 // 1. STATUS CARD
 // ==========================================
 class SnapmakerStatusCard extends SnapmakerBaseCard {
-  static get properties() { return { ...super.properties, _showCamera: { type: Boolean }, _thumbnailUrl: { type: String }, _cameraType: { type: String } }; }
+  static get properties() { return { ...super.properties, _showCamera: { type: Boolean }, _thumbnailUrl: { type: String }, _cameraType: { type: String }, _camLoading: { type: Boolean } }; }
 
-  constructor() { super(); this._showCamera = true; this._thumbnailUrl = null; this._lastFetchedFile = null; this._cameraType = 'case'; }
+  constructor() { 
+    super(); 
+    this._showCamera = true; 
+    this._thumbnailUrl = null; 
+    this._lastFetchedFile = null; 
+    this._cameraType = 'case'; 
+    this._camLoading = true;
+  }
 
   static get styles() {
     return css`
@@ -164,6 +218,7 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
       .title { font-size: 18px; font-weight: 500; color: var(--primary-text-color); }
       .main-content { display: flex; gap: 16px; min-height: 200px; }
       .camera-feed { flex: 1; background: var(--secondary-background-color); border-radius: 8px; overflow: hidden; display: flex; justify-content: center; align-items: center; cursor: pointer; position: relative; border: 1px solid var(--divider-color); }
+      .camera-feed img { width: 100%; height: 100%; object-fit: contain; }
       .stats-panel { width: 100px; display: flex; flex-direction: column; gap: 12px; background: var(--secondary-background-color); padding: 12px; border-radius: 8px; border: 1px solid var(--divider-color); }
       .stat-item { display: flex; flex-direction: column; }
       .stat-label { font-size: 11px; color: var(--secondary-text-color); display: flex; align-items: center; gap: 4px; }
@@ -176,6 +231,9 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
       .btn { flex: 1; padding: 12px; font-size: 14px; font-weight: bold; border-radius: 6px; cursor: pointer; border: none; text-align: center; transition: 0.2s; }
       .btn:disabled { opacity: 0.4; cursor: not-allowed; }
       .interactive-stat:hover { opacity: 0.7; cursor: pointer; }
+      
+      .loader { border: 3px solid var(--divider-color); border-top: 3px solid var(--primary-color); border-radius: 50%; width: 24px; height: 24px; animation: spin 1s linear infinite; margin-bottom: 8px; }
+      @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
     `;
   }
 
@@ -183,6 +241,10 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
     super.updated(changedProperties);
     const isPreview = !this.config || !this.config.entity || !this.hass;
     if (isPreview) return;
+
+    if (this.config.has_usb !== true && this._cameraType !== 'case') {
+      this._cameraType = 'case';
+    }
 
     const currentFile = this._getState('current_file');
     if (currentFile && currentFile !== '—' && currentFile !== this._lastFetchedFile) {
@@ -228,18 +290,25 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
 
     let camCaseUrl = "";
     let camUsbUrl = "";
+    
     if (!isPreview) {
       const ipSafe = this._getIpSafe();
-      const ip = this._getIpFromEntity();
+      let nameSlug = this.config?.name?.toLowerCase().replace(/[^a-z0-9]/g, '_') || "";
+      const allCams = Object.keys(this.hass.states).filter(id => id.startsWith('camera.'));
       
-      const camId = Object.keys(this.hass.states).find(id => id.startsWith('camera.') && id.includes(ipSafe));
-      camCaseUrl = `http://${ip}:7125/webcam/stream.mjpg`; 
-      if (camId) {
-        const token = this.hass.states[camId].attributes?.access_token;
-        camCaseUrl = token ? `/api/camera_proxy_stream/${camId}?token=${token}` : `/api/camera_proxy_stream/${camId}`;
+      let activeCaseCam = this.config.case_cam || allCams.find(id => id.includes('case') && (id.includes(ipSafe) || id.includes('u1') || (nameSlug && id.includes(nameSlug))));
+      let activeUsbCam = this.config.usb_cam || allCams.find(id => id.includes('usb') && (id.includes(ipSafe) || id.includes('u1') || (nameSlug && id.includes(nameSlug))));
+
+      // THE CLEANUP: Both cameras are now treated identically, pulling the perfect proxy stream created by the backend fix.
+      if (activeCaseCam && this.hass.states[activeCaseCam]?.attributes?.entity_picture) {
+        camCaseUrl = this.hass.states[activeCaseCam].attributes.entity_picture.replace('/api/camera_proxy/', '/api/camera_proxy_stream/');
       }
-      camUsbUrl = `http://${ip}/webcam2/stream.mjpg`;
+      if (this.config.has_usb === true && activeUsbCam && this.hass.states[activeUsbCam]?.attributes?.entity_picture) {
+        camUsbUrl = this.hass.states[activeUsbCam].attributes.entity_picture.replace('/api/camera_proxy/', '/api/camera_proxy_stream/');
+      }
     }
+
+    const activeStreamUrl = this._cameraType === 'case' ? camCaseUrl : camUsbUrl;
 
     return html`
       <ha-card>
@@ -253,9 +322,16 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
             ${isPreview
               ? html`<div style="width:100%; height:100%; display:flex; flex-direction:column; justify-content:center; align-items:center; color:#555;"><ha-icon icon="mdi:printer-3d" style="--mdc-icon-size: 48px; margin-bottom: 8px;"></ha-icon><div>Live View</div></div>`
               : html`
-                  <!-- Strictly separated DOM elements to prevent MJPEG bleed over into Thumbnails -->
-                  <img src="${camCaseUrl}" style="width: 100%; height: 100%; object-fit: contain; display: ${this._showCamera && this._cameraType === 'case' ? 'block' : 'none'};" />
-                  <img src="${camUsbUrl}" style="width: 100%; height: 100%; object-fit: contain; display: ${this._showCamera && this._cameraType === 'usb' ? 'block' : 'none'};" />
+                  <div style="position: relative; width: 100%; height: 100%; display: ${this._showCamera ? 'flex' : 'none'}; justify-content: center; align-items: center;">
+                    ${this._camLoading 
+                      ? html`<div style="position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:center; color:var(--secondary-text-color); font-size:12px; z-index:1;"><div class="loader"></div>Connecting Stream...</div>` 
+                      : ''}
+                    
+                    <img src="${activeStreamUrl}" 
+                         @load=${() => this._camLoading = false} 
+                         @error=${() => this._camLoading = false} 
+                         style="width: 100%; height: 100%; object-fit: contain; position: relative; z-index: 2; opacity: ${this._camLoading ? '0' : '1'}; transition: opacity 0.3s ease;" />
+                  </div>
                   
                   <div style="width: 100%; height: 100%; display: ${!this._showCamera ? 'flex' : 'none'}; flex-direction: column; justify-content: center; align-items: center;">
                     ${this._thumbnailUrl 
@@ -275,16 +351,18 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
             <div class="stat-item"><span class="stat-label">Speed</span><span class="stat-value">${speed}%</span></div>
             <div class="stat-item"><span class="stat-label">Fan</span><span class="stat-value">${fan}%</span></div>
             
-            <!-- USB / CASE CAMERA TOGGLE -->
-            <div style="margin-top: 16px; display: flex; flex-direction: column; gap: 8px;">
-              <span class="stat-label" style="font-weight: bold; letter-spacing: 1px;">CAMERA</span>
-              <label style="font-size: 11px; color: ${this._cameraType === 'case' ? 'var(--primary-color)' : 'var(--secondary-text-color)'}; cursor: pointer; display: flex; align-items: center; gap: 6px;">
-                <input type="radio" name="haCamType" .checked=${this._cameraType === 'case'} @change=${() => this._cameraType = 'case'} style="margin:0; cursor: pointer;"> CASE
-              </label>
-              <label style="font-size: 11px; color: ${this._cameraType === 'usb' ? 'var(--primary-color)' : 'var(--secondary-text-color)'}; cursor: pointer; display: flex; align-items: center; gap: 6px;">
-                <input type="radio" name="haCamType" .checked=${this._cameraType === 'usb'} @change=${() => this._cameraType = 'usb'} style="margin:0; cursor: pointer;"> USB
-              </label>
-            </div>
+            ${this.config?.has_usb === true ? html`
+              <!-- USB / CASE CAMERA TOGGLE -->
+              <div style="margin-top: 16px; display: flex; flex-direction: column; gap: 8px;">
+                <span class="stat-label" style="font-weight: bold; letter-spacing: 1px;">CAMERA</span>
+                <label style="font-size: 11px; color: ${this._cameraType === 'case' ? 'var(--primary-color)' : 'var(--secondary-text-color)'}; cursor: pointer; display: flex; align-items: center; gap: 6px;">
+                  <input type="radio" name="haCamType" .checked=${this._cameraType === 'case'} @change=${() => { this._cameraType = 'case'; this._camLoading = true; }} style="margin:0; cursor: pointer;"> CASE
+                </label>
+                <label style="font-size: 11px; color: ${this._cameraType === 'usb' ? 'var(--primary-color)' : 'var(--secondary-text-color)'}; cursor: pointer; display: flex; align-items: center; gap: 6px;">
+                  <input type="radio" name="haCamType" .checked=${this._cameraType === 'usb'} @change=${() => { this._cameraType = 'usb'; this._camLoading = true; }} style="margin:0; cursor: pointer;"> USB
+                </label>
+              </div>
+            ` : ''}
           </div>
         </div>
 
@@ -312,7 +390,10 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
     `;
   }
 }
-customElements.define("snapmaker-status-card", SnapmakerStatusCard);
+
+if (!customElements.get("snapmaker-status-card")) {
+  customElements.define("snapmaker-status-card", SnapmakerStatusCard);
+}
 
 // ==========================================
 // 2. AMS / SPOOL CARD
@@ -417,7 +498,7 @@ class SnapmakerSpoolCard extends SnapmakerBaseCard {
                temp = i === 1 ? "200.0" : "0.0";
             } else {
                let tempRaw = this._liveData?.[extKeys[i-1]]?.temperature;
-               temp = tempRaw !== undefined ? tempRaw.toFixed(1) : (this._getState(`tool_${i}_temp`) === '—' ? '0.0' : this._getState(`tool_${i}_temp`));
+               temp = tempRaw !== undefined ? tempRaw.toFixed(1) : (this._getState('tool_' + i + '_temp') === '—' ? '0.0' : this._getState('tool_' + i + '_temp'));
             }
 
             return html`
@@ -472,7 +553,7 @@ class SnapmakerSpoolCard extends SnapmakerBaseCard {
               </select>
 
               <div class="section-label">Color</div>
-              <input type="color" id="spool_col_input" value="${this._getAttr(`tool_${this._selectedTool + 1}_spool`, 'hex_color') || '#ffffff'}" style="width:100%; height:40px; background:none; border:none; cursor:pointer;">
+              <input type="color" id="spool_col_input" value="${this._getAttr('tool_' + (this._selectedTool + 1) + '_spool', 'hex_color') || '#ffffff'}" style="width:100%; height:40px; background:none; border:none; cursor:pointer;">
 
               <div class="row" style="justify-content: space-between; margin-top: 24px;">
                 <button class="btn btn-cancel" @click=${() => this._selectedTool = null}>Cancel</button>
@@ -485,7 +566,10 @@ class SnapmakerSpoolCard extends SnapmakerBaseCard {
     `;
   }
 }
-customElements.define("snapmaker-spool-card", SnapmakerSpoolCard);
+
+if (!customElements.get("snapmaker-spool-card")) {
+  customElements.define("snapmaker-spool-card", SnapmakerSpoolCard);
+}
 
 // ==========================================
 // 3. CONTROL PANEL CARD
@@ -497,7 +581,8 @@ class SnapmakerControlCard extends SnapmakerBaseCard {
       _activeTab: { type: String },
       _jogStep: { type: Number },
       _extrudeTool: { type: Number },
-      _terminalHistory: { type: Array }
+      _terminalHistory: { type: Array },
+      _iframeLoading: { type: Boolean }
     };
   }
 
@@ -508,6 +593,7 @@ class SnapmakerControlCard extends SnapmakerBaseCard {
     this._extrudeTool = 0;
     this._terminalHistory = [];
     this._termInterval = null;
+    this._iframeLoading = true;
   }
 
   connectedCallback() {
@@ -578,10 +664,10 @@ class SnapmakerControlCard extends SnapmakerBaseCard {
       .terminal-row { display: flex; gap: 8px; margin-top: 16px; border-top: 1px solid var(--divider-color); padding-top: 16px; }
       input { flex: 1; padding: 10px; border-radius: 6px; border: 1px solid var(--divider-color); background: var(--card-background-color); color: var(--primary-text-color); outline: none; }
       
-      .tune-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid rgba(255,255,255,0.05); }
-      .tune-label { font-size: 14px; font-weight: 500; color: var(--primary-text-color); }
-
       .term-box { background: #0f1115; color: #fff; font-family: monospace; height: 220px; overflow-y: auto; padding: 12px; border-radius: 6px; font-size: 12px; white-space: pre-wrap; word-break: break-all; border: 1px solid var(--divider-color); }
+      
+      .loader { border: 3px solid var(--divider-color); border-top: 3px solid var(--primary-color); border-radius: 50%; width: 24px; height: 24px; animation: spin 1s linear infinite; margin-bottom: 8px; }
+      @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
     `;
   }
 
@@ -616,9 +702,9 @@ class SnapmakerControlCard extends SnapmakerBaseCard {
         <div class="tabs">
           <button class="tab ${this._activeTab === 'move' ? 'active' : ''}" @click=${() => this._activeTab = 'move'}>Move</button>
           <button class="tab ${this._activeTab === 'extrude' ? 'active' : ''}" @click=${() => this._activeTab = 'extrude'}>Extrude</button>
-          <button class="tab ${this._activeTab === 'tune' ? 'active' : ''}" @click=${() => this._activeTab = 'tune'}>Tune</button>
+          <button class="tab ${this._activeTab === 'fluidd' ? 'active' : ''}" @click=${() => { this._activeTab = 'fluidd'; this._iframeLoading = true; }}>Fluidd</button>
           <button class="tab ${this._activeTab === 'terminal' ? 'active' : ''}" @click=${() => { this._activeTab = 'terminal'; if(!isPreview) this._fetchTerminal(); }}>Terminal</button>
-          <button class="tab ${this._activeTab === 'fwconfig' ? 'active' : ''}" @click=${() => this._activeTab = 'fwconfig'}>FW Config</button>
+          <button class="tab ${this._activeTab === 'fwconfig' ? 'active' : ''}" @click=${() => { this._activeTab = 'fwconfig'; this._iframeLoading = true; }}>FW Config</button>
         </div>
 
         ${this._activeTab === 'move' ? html`
@@ -658,23 +744,15 @@ class SnapmakerControlCard extends SnapmakerBaseCard {
           </div>
         ` : ''}
 
-        ${this._activeTab === 'tune' ? html`
-          <div style="display: flex; flex-direction: column;">
-            <div class="tune-row">
-              <span class="tune-label">Z-Offset (Babystep)</span>
-              <div style="display: flex; gap: 8px;">
-                <button class="btn" style="padding: 8px 12px;" ?disabled=${isPreview} @click=${() => this._sendGcode('SET_GCODE_OFFSET Z_ADJUST=0.01 MOVE=1')}>+0.01</button>
-                <button class="btn" style="padding: 8px 12px;" ?disabled=${isPreview} @click=${() => this._sendGcode('SET_GCODE_OFFSET Z_ADJUST=-0.01 MOVE=1')}>-0.01</button>
-              </div>
-            </div>
-            <div class="tune-row">
-              <span class="tune-label">Print Speed Override</span>
-              <div style="display: flex; gap: 8px;">
-                <button class="btn" style="padding: 8px 12px;" ?disabled=${isPreview} @click=${() => this._sendGcode('M220 S50')}>50%</button>
-                <button class="btn" style="padding: 8px 12px;" ?disabled=${isPreview} @click=${() => this._sendGcode('M220 S100')}>100%</button>
-                <button class="btn" style="padding: 8px 12px;" ?disabled=${isPreview} @click=${() => this._sendGcode('M220 S150')}>150%</button>
-              </div>
-            </div>
+        ${this._activeTab === 'fluidd' ? html`
+          <div style="height: 450px; width: 100%; border-radius: 6px; overflow: hidden; border: 1px solid var(--divider-color); background: var(--secondary-background-color); position: relative;">
+            ${isPreview 
+              ? html`<div style="display:flex; height:100%; justify-content:center; align-items:center; color:var(--secondary-text-color);">[Fluidd Interface Preview]</div>`
+              : html`
+                  ${this._iframeLoading ? html`<div style="position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:center; color:var(--secondary-text-color); font-size:12px; z-index:1;"><div class="loader"></div>Loading Interface...</div>` : ''}
+                  <iframe src="http://${this._getIpFromEntity()}/" @load=${() => this._iframeLoading = false} style="width: 100%; height: 100%; border: none; position: relative; z-index: 2; opacity: ${this._iframeLoading ? '0' : '1'}; transition: opacity 0.3s ease;"></iframe>
+                `
+            }
           </div>
         ` : ''}
 
@@ -692,19 +770,24 @@ class SnapmakerControlCard extends SnapmakerBaseCard {
         ` : ''}
 
         ${this._activeTab === 'fwconfig' ? html`
-          <div style="height: 280px; width: 100%; border-radius: 6px; overflow: hidden; border: 1px solid var(--divider-color); background: var(--secondary-background-color);">
+          <div style="height: 280px; width: 100%; border-radius: 6px; overflow: hidden; border: 1px solid var(--divider-color); background: var(--secondary-background-color); position: relative;">
             ${isPreview 
-              ? html`<div style="display:flex; height:100%; justify-content:center; align-items:center; color:var(--secondary-text-color);">[Firmware Config Preveiw]</div>`
-              : html`<iframe src="http://${this._getIpFromEntity()}/firmware-config/" style="width: 100%; height: 100%; border: none;"></iframe>`
+              ? html`<div style="display:flex; height:100%; justify-content:center; align-items:center; color:var(--secondary-text-color);">[Firmware Config Preview]</div>`
+              : html`
+                  ${this._iframeLoading ? html`<div style="position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:center; color:var(--secondary-text-color); font-size:12px; z-index:1;"><div class="loader"></div>Loading Settings...</div>` : ''}
+                  <iframe src="http://${this._getIpFromEntity()}/firmware-config/" @load=${() => this._iframeLoading = false} style="width: 100%; height: 100%; border: none; position: relative; z-index: 2; opacity: ${this._iframeLoading ? '0' : '1'}; transition: opacity 0.3s ease;"></iframe>
+                `
             }
           </div>
         ` : ''}
-
       </ha-card>
     `;
   }
 }
-customElements.define("snapmaker-control-card", SnapmakerControlCard);
+
+if (!customElements.get("snapmaker-control-card")) {
+  customElements.define("snapmaker-control-card", SnapmakerControlCard);
+}
 
 // ==========================================
 // 4. STORAGE & LAUNCH CARD
@@ -734,7 +817,7 @@ class SnapmakerStorageCard extends SnapmakerBaseCard {
     return css`
       ha-card { padding: 16px; position: relative; }
       .header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
-      .title { font-size: 16px; font-weight: 500; color: var(--primary-text-color); }
+      .title { font-size: 16px; font-weight: 500; color: var(--primary-text-color); margin-bottom: 12px; }
       .refresh-btn { background: none; border: none; color: var(--primary-color); cursor: pointer; display: flex; align-items: center; gap: 4px; }
       .upload-btn { width: 100%; padding: 12px; background: #1f2b23; border: 1px solid #2d4734; color: #84e296; font-size: 14px; font-weight: bold; border-radius: 6px; cursor: pointer; margin-bottom: 12px; transition: 0.2s; }
       .upload-btn:disabled { opacity: 0.4; cursor: not-allowed; }
@@ -940,7 +1023,10 @@ class SnapmakerStorageCard extends SnapmakerBaseCard {
     `;
   }
 }
-customElements.define("snapmaker-storage-card", SnapmakerStorageCard);
+
+if (!customElements.get("snapmaker-storage-card")) {
+  customElements.define("snapmaker-storage-card", SnapmakerStorageCard);
+}
 
 window.customCards = window.customCards || [];
 window.customCards.push(

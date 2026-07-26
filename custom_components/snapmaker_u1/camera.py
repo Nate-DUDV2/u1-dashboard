@@ -9,57 +9,58 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(hass, entry, async_add_entities):
     ip = entry.data[CONF_IP_ADDRESS]
-    async_add_entities([SnapmakerCamera(hass, ip)])
+    async_add_entities([
+        # We flag the USB camera so the script knows to treat it differently
+        SnapmakerCamera(hass, ip, "Case Camera", f"http://{ip}/webcam/stream.mjpg", "case_cam", is_usb=False),
+        SnapmakerCamera(hass, ip, "USB Camera", f"http://{ip}/webcam2/stream.mjpg", "usb_cam", is_usb=True)
+    ])
 
 class SnapmakerCamera(Camera):
     _attr_has_entity_name = True
 
-    def __init__(self, hass, ip):
+    def __init__(self, hass, ip, name, stream_url, cam_id, is_usb):
         super().__init__()
         self.hass = hass
         self.ip = ip
+        self.stream_url = stream_url
+        self.is_usb = is_usb
         ip_safe = ip.replace(".", "_")
-        self._attr_name = "Webcam"
-        self._attr_unique_id = f"snapmaker_{ip_safe}_webcam"
+        self._attr_name = name
+        self._attr_unique_id = f"snapmaker_{ip_safe}_{cam_id}"
 
     @property
     def device_info(self) -> DeviceInfo:
         return DeviceInfo(identifiers={(DOMAIN, self.ip)})
 
     async def async_camera_image(self, width: int | None = None, height: int | None = None) -> bytes | None:
-        """Extract a single pristine JPEG frame from the continuous stream for dashboard previews."""
         session = async_get_clientsession(self.hass)
-        url = f"http://{self.ip}/webcam/stream.mjpg"
         try:
-            # Open the stream connection
-            async with session.get(url, timeout=3) as response:
+            async with session.get(self.stream_url, timeout=10) as response:
                 if response.status != 200:
                     return None
-                
                 buffer = b""
-                # Read chunks sequentially until a full frame boundary is isolated
                 async for chunk in response.content.iter_chunked(4096):
                     buffer += chunk
-                    start = buffer.find(b"\xff\xd8")  # JPEG Start of Image magic bytes
+                    start = buffer.find(b"\xff\xd8")
                     if start != -1:
-                        end = buffer.find(b"\xff\xd9", start)  # JPEG End of Image magic bytes
+                        end = buffer.find(b"\xff\xd9", start)
                         if end != -1:
-                            # Return the isolated complete standalone frame
                             return buffer[start:end + 2]
-                    
-                    # Prevent memory bloating if stream is garbled
-                    if len(buffer) > 512000:
+                    if len(buffer) > 1024000:
                         break
         except Exception as err:
-            _LOGGER.debug("Failed parsing snapshot frame: %s", err)
+            pass
         return None
 
     async def handle_async_mjpeg_stream(self, request):
-        """Proxy the live MJPEG video stream securely through Home Assistant."""
+        # THE FIX: If it's the USB camera, we DO NOT use the straight pipe.
+        # super().handle_async_mjpeg_stream forces HA to natively transcode the snapshot images into a clean video!
+        if self.is_usb:
+            return await super().handle_async_mjpeg_stream(request)
+
+        # For the Case Camera, use the straight pipe because we know the phone likes it.
         session = async_get_clientsession(self.hass)
-        url = f"http://{self.ip}/webcam/stream.mjpg"
         try:
-            return await async_aiohttp_proxy_web(self.hass, request, session.get(url))
+            return await async_aiohttp_proxy_web(self.hass, request, session.get(self.stream_url))
         except Exception as err:
-            _LOGGER.error("Error proxying camera stream: %s", err)
             return None

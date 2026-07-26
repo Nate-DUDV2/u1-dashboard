@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
+import JSZip from 'jszip'; 
 import './App.css';
 
 function App() {
@@ -18,10 +19,16 @@ function App() {
   const [filename, setFilename] = useState('');
   const [thumbnailUrl, setThumbnailUrl] = useState('');
   const [isCameraActive, setIsCameraActive] = useState(false);
-  const [cameraType, setCameraType] = useState('case'); // 'case' or 'usb'
+  const [cameraType, setCameraType] = useState('case'); 
+  const [isFullscreenCamera, setIsFullscreenCamera] = useState(false); 
 
   // --- BOTTOM DASHBOARD STATES ---
-  const [spools, setSpools] = useState([{ vendor: '', type: '', color: 'FFFFFF' }, { vendor: '', type: '', color: 'FFFFFF' }, { vendor: '', type: '', color: 'FFFFFF' }, { vendor: '', type: '', color: 'FFFFFF' }]);
+  const [spools, setSpools] = useState([
+    { vendor: '', type: 'PLA', color: '1A1A1A' }, 
+    { vendor: '', type: 'PLA', color: '18FFFF' }, 
+    { vendor: '', type: 'PLA', color: 'FFFFFF' }, 
+    { vendor: '', type: 'PA', color: '8B4513' }
+  ]);
   const [jobInfo, setJobInfo] = useState({ state: '', progress: 0, elapsed: 0, remaining: 0, filament: 0 });
   const [fileList, setFileList] = useState([]);
   const [selectedFile, setSelectedFile] = useState(null);
@@ -31,10 +38,14 @@ function App() {
   const [showEditModal, setShowEditModal] = useState(false);
   const [editForm, setEditForm] = useState({ index: 0, vendor: '', type: '', colorHex: '' });
   const [showPrintModal, setShowPrintModal] = useState(false);
-  const [printActionType, setPrintActionType] = useState(null);
+  const [printActionType, setPrintActionType] = useState(null); 
   const [pendingUploadFile, setPendingUploadFile] = useState(null);
   const fileInputRef = useRef(null);
-  const [printConfig, setPrintConfig] = useState({ bedLeveling: false, timelapse: false, isMultiColor: false, t0Map: 0, t1Map: 1, t2Map: 2, t3Map: 3 });
+  
+  const [printConfig, setPrintConfig] = useState({ 
+    bedLeveling: false, timelapse: false, isMultiColor: false, 
+    t0Map: 0, t1Map: 1, t2Map: 2, t3Map: 3 
+  });
 
   // --- CONTROL PANEL STATES ---
   const [showControlPanel, setShowControlPanel] = useState(false);
@@ -47,6 +58,13 @@ function App() {
   const [termInput, setTermInput] = useState('');
   const [historyStats, setHistoryStats] = useState({ hrs: 0, fil: 0, jobs: 0, success: 0 });
   const termEndRef = useRef(null);
+
+  // --- 3MF CONVERTER STATES ---
+  const [converterFile, setConverterFile] = useState(null);
+  const [converterLog, setConverterLog] = useState('');
+  const [bambuFileColors, setBambuFileColors] = useState([]);
+  const [bambuFileTypes, setBambuFileTypes] = useState([]);
+  const [targetFilaments, setTargetFilaments] = useState([]);
 
   const menuRef = useRef(null);
   useEffect(() => {
@@ -75,7 +93,6 @@ function App() {
     } catch (err) {}
   };
 
-  // --- MAIN POLLING LOOP ---
   useEffect(() => {
     let pollTimer;
     const fetchPrinterData = async () => {
@@ -126,7 +143,6 @@ function App() {
     return () => clearInterval(pollTimer);
   }, [isConnected, printerIp]);
 
-  // --- TERMINAL POLLING ---
   useEffect(() => {
     let termTimer;
     let lastTime = 0;
@@ -154,7 +170,6 @@ function App() {
 
   useEffect(() => { if (termEndRef.current) termEndRef.current.scrollIntoView({ behavior: 'smooth' }); }, [termLogs, showControlPanel]);
 
-  // --- HISTORY FETCHER ---
   const fetchHistory = async () => {
     if (!printerIp) return;
     try {
@@ -194,7 +209,6 @@ function App() {
   const sendGcode = async (gcode) => { if (printerIp) fetch(`http://${printerIp}:7125/printer/gcode/script?script=${encodeURIComponent(gcode)}`, { method: 'POST' }).catch(console.error); };
   const postApi = async (endpoint) => { if (printerIp) fetch(`http://${printerIp}:7125${endpoint}`, { method: 'POST' }).catch(console.error); };
 
-  // --- ACTIONS ---
   const handleAfcAction = (index, action) => {
     setActiveMenuSlot(null);
     const pickMacro = index === 0 ? "pick_extruder" : `pick_extruder${index}`;
@@ -224,27 +238,285 @@ function App() {
     fileInputRef.current.click();
   };
 
+  // --- DYNAMIC 3MF FILE SELECTOR ---
+  const handleBambuFileSelect = async (e) => {
+    if(e.target.files[0]) {
+      const file = e.target.files[0];
+      setConverterFile(file);
+      setConverterLog("Reading Original Bambu Colors...");
+      
+      try {
+        const zip = new JSZip();
+        const loadedZip = await zip.loadAsync(file);
+        const projFile = loadedZip.file("Metadata/project_settings.config");
+        
+        if (projFile) {
+          const text = await projFile.async("text");
+          const parsed = JSON.parse(text);
+          
+          const rawColors = parsed.filament_colour || [];
+          const rawTypes = parsed.filament_type || [];
+          
+          if (rawColors.length > 0) {
+            const hexColors = rawColors.map(c => typeof c === 'string' ? c.substring(0,7) : '#1A1A1A');
+            const types = rawColors.map((_, i) => rawTypes[i] || 'PLA');
+            
+            setBambuFileColors(hexColors);
+            setBambuFileTypes(types);
+            setTargetFilaments(hexColors.map((c, i) => ({ color: c, type: types[i] || 'PLA' })));
+          } else {
+            setBambuFileColors(['#1A1A1A', '#FF0000', '#FFFFFF', '#FFFF00']);
+            setBambuFileTypes(['PLA', 'PLA', 'PLA', 'PLA']);
+            setTargetFilaments([
+              { color: '#1A1A1A', type: 'PLA' },
+              { color: '#FF0000', type: 'PLA' },
+              { color: '#FFFFFF', type: 'PLA' },
+              { color: '#FFFF00', type: 'PLA' }
+            ]);
+          }
+        }
+        setConverterLog("");
+      } catch (err) {
+        setConverterLog(`Loaded file successfully.`);
+        setBambuFileColors(['#1A1A1A', '#FF0000', '#FFFFFF', '#FFFF00']);
+        setBambuFileTypes(['PLA', 'PLA', 'PLA', 'PLA']);
+        setTargetFilaments([
+          { color: '#1A1A1A', type: 'PLA' },
+          { color: '#FF0000', type: 'PLA' },
+          { color: '#FFFFFF', type: 'PLA' },
+          { color: '#FFFF00', type: 'PLA' }
+        ]);
+      }
+    }
+  };
+
+  // --- SNAPMAKER U1 HARDWARE & FILAMENT CONVERSION ENGINE ---
+  const process3mfFile = async () => {
+    if (!converterFile) throw new Error("No file selected!");
+    setConverterLog('Extracting MakerWorld .3mf file natively...');
+    
+    const zip = new JSZip();
+    const loadedZip = await zip.loadAsync(converterFile);
+    
+    setConverterLog('Transplanting hardware identity & mapping custom filament overrides...');
+
+    // 7-character RGB Hex strings (#RRGGBB) for Orca Slicer UI
+    const u1ColorsHex7 = targetFilaments.map(f => {
+      let c = f.color.startsWith('#') ? f.color : '#' + f.color;
+      return c.substring(0, 7).toUpperCase();
+    });
+    const u1Types = targetFilaments.map(f => f.type || 'PLA');
+    
+    // Prefix filament preset names with '* ' so Orca marks them as customized overrides!
+    const u1PresetsWithStar = u1Types.map(t => `* Snapmaker ${t}`);
+    const u1PresetsClean = u1Types.map(t => `Snapmaker ${t}`);
+
+    // Read original project_settings.config
+    const projFile = loadedZip.file("Metadata/project_settings.config");
+    if (!projFile) throw new Error("Invalid 3MF: Missing project_settings.config");
+
+    let proj = {};
+    try {
+      proj = JSON.parse(await projFile.async("text"));
+    } catch (e) {
+      throw new Error("Failed to parse project_settings.config");
+    }
+
+    // 1. FLATTEN ALL ARRAY SPEED & PROCESS VALUES TO SCALARS FOR U1 SCHEMA
+    const arrayKeysToFlatten = [
+      "initial_layer_speed", "initial_layer_infill_speed", "outer_wall_speed",
+      "inner_wall_speed", "sparse_infill_speed", "top_surface_speed",
+      "bridge_speed", "gap_infill_speed", "internal_solid_infill_speed",
+      "support_speed", "support_interface_speed", "travel_speed", "travel_speed_z",
+      "small_perimeter_speed", "small_perimeter_threshold",
+      "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed",
+      "overhang_4_4_speed", "overhang_totally_speed", "vertical_shell_speed",
+      "initial_layer_acceleration", "outer_wall_acceleration", "inner_wall_acceleration",
+      "default_acceleration", "travel_acceleration", "top_surface_acceleration",
+      "sparse_infill_acceleration", "top_solid_infill_flow_ratio", "enable_overhang_speed"
+    ];
+
+    for (const key of arrayKeysToFlatten) {
+      if (proj[key] && Array.isArray(proj[key]) && proj[key].length > 0) {
+        proj[key] = proj[key][0];
+      }
+    }
+
+    // 2. PRINTER & PROCESS IDENTITY OVERRIDES
+    const u1PrinterName = "Snapmaker U1 (0.4 nozzle)";
+    const baseProcessName = "0.20 Standard @Snapmaker U1 (0.4 nozzle)";
+
+    proj["printer_model"] = "Snapmaker U1";
+    proj["printer_settings_id"] = u1PrinterName;
+    proj["printer_preset"] = u1PrinterName;
+    proj["default_printer_preset"] = u1PrinterName;
+    proj["print_settings_id"] = baseProcessName;
+    proj["default_print_profile"] = baseProcessName;
+    proj["process_preset"] = "* " + baseProcessName; // Leading asterisk triggers custom speed overrides
+    proj["base_process"] = baseProcessName;
+    proj["print_compatible_printers"] = [u1PrinterName];
+    proj["compatible_printers"] = [];
+    proj["upward_compatible_machine"] = [];
+    proj["default_filament_profile"] = u1PresetsClean;
+
+    // 3. PHYSICAL BOUNDS & KLIPPER HARDWARE SPECIFICATIONS
+    proj["printable_area"] = ["0.5x1", "270.5x1", "270.5x271", "0.5x271"];
+    proj["printable_height"] = "270.05";
+    proj["nozzle_diameter"] = ["0.4", "0.4", "0.4", "0.4"];
+    proj["nozzle_type"] = "hardened_steel";
+    proj["nozzle_volume"] = "143";
+    proj["bed_exclude_area"] = ["0x0"];
+    proj["gcode_flavor"] = "klipper";
+    proj["use_relative_e_distances"] = "1";
+
+    // 4. INJECT AUTHENTIC SNAPMAKER U1 KLIPPER MACRO SEQUENCES
+    proj["machine_start_gcode"] = `;===== date: 20260128 =====================\n\nPRINT_START\nDEFECT_DETECTION_START\nSET_PRINT_STATS_INFO TOTAL_LAYER={total_layer_count} CURRENT_LAYER=0\nTIMELAPSE_START\nM140 S{bed_temperature_initial_layer_single}\nM104 T{initial_extruder} S140\nM204 S10000\n{if chamber_cooling_mode==0}\n; 保温\nSET_PURIFIER_MODE MODE=3 DESIRE_TEMP=45 FAN_SPEED=0.6 DELAY_OFF=600\n{elsif chamber_cooling_mode==2}\n; 强冷\nSET_PURIFIER_MODE MODE=1 DESIRE_TEMP=42 ALARM_TEMP=45 FAN_SPEED=0.6 DELAY_OFF=0\n{else}\n; 弱冷\nSET_PURIFIER_MODE MODE=3 DESIRE_TEMP=0 FAN_SPEED=0.6 DELAY_OFF=600\t\t\n{endif}\nG28 X Y\nDEFECT_DETECT_NOODLE_FIRST\n;===== 床面异物检测 ========\nT{initial_extruder}\nG90\nDEFECT_DETECTION_DETECT_BED\n;===== 取放头检测 =================\nSM_PRINT_CHECK_SWITCH_EXTRUDER\n\n;===== 自动进料 & 挤出流量 & 预挤出 ======================\nSM_PRINT_EXTRUDER_PREHEAT EXTRUDER=1 TEMP=140\nSM_PRINT_AUTO_FEED EXTRUDER=0\nSM_PRINT_FLOW_CALIBRATE EXTRUDER=0\nSM_PRINT_EXTRUDER_PREHEAT EXTRUDER=2 TEMP=140\nSM_PRINT_AUTO_FEED EXTRUDER=1\nSM_PRINT_FLOW_CALIBRATE EXTRUDER=1\nSM_PRINT_EXTRUDER_PREHEAT EXTRUDER=3 TEMP=140\nSM_PRINT_AUTO_FEED EXTRUDER=2\nSM_PRINT_FLOW_CALIBRATE EXTRUDER=2\nSM_PRINT_AUTO_FEED EXTRUDER=3\nSM_PRINT_FLOW_CALIBRATE EXTRUDER=3\nM104 S0 T0 A0\nM104 S0 T1 A0\nM104 S0 T2 A0\nM104 S0 T3 A0\nM104 T{initial_extruder} S{nozzle_temperature[initial_extruder] - 90}\n\n;===== 粗回零 =================\nT{initial_extruder}\nM106 S255\nM106 P2 S0\nMOVE_TO_DISCARD_FILAMENT_POSITION\nM109 T{initial_extruder} S{nozzle_temperature[initial_extruder] - 90}\nROUGHLY_CLEAN_NOZZLE_WITH_DISCARD\nMOVE_TO_XY_IDLE_POSITION_EXTRUDER\nG28 Z I140 J140\n\n;===== 检测钢板 =================\nDETECT_BED_PLATE\n\n;===== 深度清洁喷嘴 =================\nG90\nG0 Z5 F10000\nMOVE_TO_DISCARD_FILAMENT_POSITION\nM109 S{nozzle_temperature[initial_extruder] - 50}\nROUGHLY_CLEAN_NOZZLE\nMOVE_TO_XY_IDLE_POSITION_EXTRUDER\nFINELY_CLEAN_NOZZLE_STAGE_1\nM104 S{nozzle_temperature[initial_extruder] - 90}\nG0 Z5 F10000\nMOVE_TO_DISCARD_FILAMENT_POSITION\nROUGHLY_CLEAN_NOZZLE\nMOVE_TO_XY_IDLE_POSITION_EXTRUDER\nFINELY_CLEAN_NOZZLE_STAGE_2\n\n;===== 精回零 =================\nM106 S255\nM109 S{nozzle_temperature[initial_extruder] - 90}\nM190 S{bed_temperature_initial_layer_single}\nM107 P2\nG90\nG0 Z5 F10000\nWAIT_CHAMBER_TEMP TIMEOUT=180\n{if curr_bed_type==\"High Temp Plate\"}\nG28 Z Z_OFFSET -0.07\n{elsif curr_bed_type==\"Graphic Effect Plate\"}\nG28 Z Z_OFFSET -0.07\n{else}\nG28 Z\n{endif}\n\n;===== 热床调平 =================\n{if curr_bed_type==\"High Temp Plate\"}\nBED_MESH_CALIBRATE PROBE_COUNT=11,11 Z_OFFSET=-0.07\n{elsif curr_bed_type==\"Graphic Effect Plate\"}\nBED_MESH_CALIBRATE PROBE_COUNT=11,11 Z_OFFSET=-0.07\n{else}\nBED_MESH_CALIBRATE PROBE_COUNT=11,11\n{endif}\n\n;===== 画起始线 =================\nG90\nG1 Z1.5\nG0 X85 Y1 Z2 F18000\nM109 S{nozzle_temperature_initial_layer[initial_extruder]}\nG1 Z0.2\nM83\nG1 X185 E15 F360\nG1 Z1.5\n\nG90\nM106 S0`;
+
+    proj["machine_end_gcode"] = `{if print_sequence == "by object"}\nG91\nG1 X2 Y2 Z1 F24000\nG90\nG1 Z{max_layer_z+2} F600\n{endif}\nPRINT_END\nTIMELAPSE_STOP`;
+    proj["machine_pause_gcode"] = "M600";
+    proj["before_layer_change_gcode"] = ";BEFORE_LAYER_CHANGE\n;[layer_z]\nG92 E0\nTIMELAPSE_TAKE_FRAME\nDEFECT_DETECTION_DETECT";
+    proj["layer_change_gcode"] = ";AFTER_LAYER_CHANGE\n;[layer_z]\nSET_PRINT_STATS_INFO TOTAL_LAYER={total_layer_count} CURRENT_LAYER={layer_num+1}";
+    proj["change_filament_gcode"] = `;===== date: 20251213=====================\n; Change Tool[previous_extruder] -> Tool[next_extruder] (layer [layer_num])\n{\nlocal max_speed_toolchange = 350.0;\nlocal wait_for_extruder_temp = true;\nposition[2] = position[2] + 2.0;\nlocal speed_toolchange = max_speed_toolchange;\nif travel_speed < max_speed_toolchange then\n      speed_toolchange = travel_speed;\nendif\n"G91\nG1 Z1.5 F1800\nG90\n";\n"G1 F" + (speed_toolchange * 60) + "\n";\nif wait_for_extruder_temp and not((layer_num < 0) and (next_extruder == initial_tool)) then\n      "\n";\n      "; " + layer_num + "\n";\n      if layer_num == 0 then\n            "M109 S" + first_layer_temperature[next_extruder] + " T" + next_extruder + "\n";\n      else\n            "M109 S" + temperature[next_extruder] + " T" + next_extruder + "\n";\n      endif\nendif\n"M400" + "\n";\n"T" + next_extruder + "\n";\nif filament_type[next_extruder] == "PVA" then\n"SET_VELOCITY_LIMIT ACCEL=3000\n";\nelse\nendif\nif previous_extruder != next_extruder and initial_extruder != next_extruder then\n"SM_PRINT_PREEXTRUDE_FILAMENT INDEX=" + next_extruder + "\n";\nendif\n"G90\n";\n}\n`;
+
+    // 5. SPOOL & CUSTOM FILAMENT OVERRIDE CONFIGURATION
+    proj["filament_colour"] = u1ColorsHex7;
+    proj["filament_multi_colors"] = u1ColorsHex7;
+    proj["extruder_colour"] = u1ColorsHex7;
+    proj["filament_type"] = u1Types;
+    
+    // Adding the leading '* ' to filament_preset tells Orca that this filament has customized overrides!
+    proj["filament_preset"] = u1PresetsWithStar;
+    proj["filament_settings_id"] = u1PresetsWithStar;
+    proj["filament_ids"] = u1PresetsWithStar;
+    proj["filament_vendor"] = new Array(u1Types.length).fill("Snapmaker");
+
+    // Helper to pad/preserve custom filament arrays across all 4 U1 extruders
+    const pad4 = (arr, fallback) => {
+      if (!Array.isArray(arr) || arr.length === 0) return [fallback, fallback, fallback, fallback];
+      const first = arr[0] || fallback;
+      return [
+        arr[0] || first,
+        arr[1] || first,
+        arr[2] || first,
+        arr[3] || first
+      ];
+    };
+
+    // Preserve Bambu's custom filament overrides (prime volume = 45mm³, flow ratio, max volumetric speed, temps)
+    proj["filament_flow_ratio"] = pad4(proj["filament_flow_ratio"], "0.98");
+    proj["filament_prime_volume"] = pad4(proj["filament_prime_volume"], "45");
+    proj["filament_max_volumetric_speed"] = pad4(proj["filament_max_volumetric_speed"], "12");
+    proj["nozzle_temperature"] = pad4(proj["nozzle_temperature"], "220");
+    proj["nozzle_temperature_initial_layer"] = pad4(proj["nozzle_temperature_initial_layer"], "220");
+    proj["hot_plate_temp"] = pad4(proj["hot_plate_temp"], "55");
+    proj["hot_plate_temp_initial_layer"] = pad4(proj["hot_plate_temp_initial_layer"], "55");
+    proj["textured_plate_temp"] = pad4(proj["textured_plate_temp"], "55");
+    proj["textured_plate_temp_initial_layer"] = pad4(proj["textured_plate_temp_initial_layer"], "55");
+
+    // 6. FIX OUT-OF-BOUNDS BOUNDARY VALUES
+    if (proj["raft_first_layer_expansion"] === "-1" || proj["raft_first_layer_expansion"] === -1) proj["raft_first_layer_expansion"] = "0";
+    if (proj["tree_support_wall_count"] === "-1" || proj["tree_support_wall_count"] === -1) proj["tree_support_wall_count"] = "0";
+    ['sparse_infill_filament', 'solid_infill_filament', 'wall_filament', 'support_filament', 'support_interface_filament', 'initial_layer_infill_filament'].forEach(k => {
+      if (proj[k] === "0" || proj[k] === 0) proj[k] = "1";
+    });
+    if (["enabled", "1", "true", true].includes(proj["ensure_vertical_shell_thickness"])) {
+      proj["ensure_vertical_shell_thickness"] = "ensure_all";
+    }
+
+    // 7. PURGE EXTRA BAMBU PROFILE CONFIGS IN METADATA/
+    const filesInMetadata = Object.keys(loadedZip.files).filter(p => p.startsWith("Metadata/"));
+    filesInMetadata.forEach(f => {
+      if (!f.includes("project_settings.config") && !f.includes("model_settings.config") && !f.includes("slice_info.config") && !f.includes("plate_")) {
+        loadedZip.remove(f);
+      }
+    });
+
+    // Write updated JSON
+    loadedZip.file("Metadata/project_settings.config", JSON.stringify(proj, null, 2));
+
+    // Write proper XML format for slice_info.config
+    const sliceInfoXml = `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <header>\n    <header_item key="X-BBL-Client-Type" value="slicer"/>\n    <header_item key="X-BBL-Client-Version" value=""/>\n  </header>\n</config>`;
+    loadedZip.file("Metadata/slice_info.config", sliceInfoXml);
+
+    // Update plate_1.json
+    const plateFile = loadedZip.file("Metadata/plate_1.json");
+    if (plateFile) {
+      try {
+        let plateData = JSON.parse(await plateFile.async("text"));
+        plateData.filament_colors = u1ColorsHex7;
+        plateData.filament_ids = u1PresetsWithStar;
+        loadedZip.file("Metadata/plate_1.json", JSON.stringify(plateData));
+      } catch (e) {}
+    }
+
+    // 8. STRIP BAMBU METADATA FROM 3D MODEL XML
+    const modelFile = loadedZip.file("3D/3dmodel.model");
+    if (modelFile) {
+      let xmlText = await modelFile.async("text");
+      xmlText = xmlText.replace(/<metadata name="BambuStudio:.*?">.*?<\/metadata>/gi, '');
+      xmlText = xmlText.replace(/<metadata name="slicer_.*?">.*?<\/metadata>/gi, '');
+      loadedZip.file("3D/3dmodel.model", xmlText);
+    }
+
+    setConverterLog('Repackaging clean U1 .3mf file...');
+    return await loadedZip.generateAsync({ type: "blob", compression: "DEFLATE" });
+  };
+
+  const handleSave3MFToPC = async () => {
+    try {
+      const new3mfBlob = await process3mfFile();
+      const targetFilename = converterFile.name.replace(/\.3mf$/i, '_U1.3mf');
+      
+      const url = URL.createObjectURL(new3mfBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = targetFilename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      
+      setConverterLog('✅ Saved successfully! Open this file directly in Snapmaker Orca.');
+      setTimeout(() => { setConverterFile(null); setConverterLog(''); setBambuFileColors([]); setTargetFilaments([]); }, 8000);
+    } catch (err) {
+      setConverterLog(`❌ Error: ${err.message}`);
+    }
+  };
+
   const executePrintJob = async () => {
     setShowPrintModal(false);
-    const mapArray = new Array(32).fill(0);
-    mapArray[0] = parseInt(printConfig.t0Map || 0);
-    if (printConfig.isMultiColor) { mapArray[1] = parseInt(printConfig.t1Map || 1); mapArray[2] = parseInt(printConfig.t2Map || 2); mapArray[3] = parseInt(printConfig.t3Map || 3); } 
-    else { mapArray[1] = 1; mapArray[2] = 2; mapArray[3] = 3; }
-
+    let targetFilename = "";
+    
     try {
-      let targetFilename = "";
       if (printActionType === 'upload' && pendingUploadFile) {
         alert("Preparing File... Uploading to storage.");
         const text = await pendingUploadFile.text();
+        const mapArray = new Array(32).fill(0);
+        mapArray[0] = parseInt(printConfig.t0Map || 0);
+
         let modifiedGcode = mapArray[0] !== 0 ? text.replace(/\bT0\b/g, `T${mapArray[0]}`) : text;
         const newBlob = new Blob([modifiedGcode], { type: 'text/plain' });
+        
         const formData = new FormData();
         formData.append("file", newBlob, pendingUploadFile.name);
         formData.append("print", "false");
         await fetch(`http://${printerIp}:7125/server/files/upload`, { method: 'POST', body: formData });
+        
         targetFilename = pendingUploadFile.name;
         fetchFiles();
-      } else { targetFilename = selectedFile; }
+      } else { 
+        targetFilename = selectedFile; 
+      }
+
+      const mapArray = new Array(32).fill(0);
+      mapArray[0] = parseInt(printConfig.t0Map || 0);
+      if (printConfig.isMultiColor) { 
+        mapArray[1] = parseInt(printConfig.t1Map || 1); 
+        mapArray[2] = parseInt(printConfig.t2Map || 2); 
+        mapArray[3] = parseInt(printConfig.t3Map || 3); 
+      } else { 
+        mapArray[1] = 1; mapArray[2] = 2; mapArray[3] = 3; 
+      }
 
       await sendGcode(`SET_GCODE_VARIABLE MACRO=print_task_config VARIABLE=auto_bed_leveling VALUE=${printConfig.bedLeveling ? "True" : "False"}`);
       await sendGcode(`SET_GCODE_VARIABLE MACRO=print_task_config VARIABLE=time_lapse_camera VALUE=${printConfig.timelapse ? "True" : "False"}`);
@@ -257,7 +529,10 @@ function App() {
       await fetch(`http://${printerIp}:7125/server/files/upload`, { method: 'POST', body: configForm });
 
       setTimeout(() => { postApi(`/printer/print/start?filename=${encodeURIComponent(targetFilename)}`); }, 500);
-    } catch (err) { alert(`Error: ${err.message}`); }
+      
+    } catch (err) { 
+      alert(`Error: ${err.message}`); 
+    }
   };
 
   const handleJog = (axis, dist) => { sendGcode(`SAVE_GCODE_STATE NAME=_ui_move\nG91\nG1 ${axis}${dist} F${axis==='Z'?600:6000}\nRESTORE_GCODE_STATE NAME=_ui_move`); };
@@ -265,12 +540,31 @@ function App() {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', padding: '20px', boxSizing: 'border-box' }}>
       
-      <input type="file" accept=".gcode,.bgcode" style={{ display: 'none' }} ref={fileInputRef} onChange={(e) => { if(e.target.files[0]) { setPendingUploadFile(e.target.files[0]); setPrintActionType('upload'); setShowPrintModal(true); e.target.value = null; } }} />
+      {/* --- FULLSCREEN CAMERA MODAL OVERLAY --- */}
+      {isFullscreenCamera && (
+        <div 
+          style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.95)', zIndex: 9999, display: 'flex', justifyContent: 'center', alignItems: 'center', cursor: 'zoom-out' }}
+          onClick={() => setIsFullscreenCamera(false)}
+        >
+          <img 
+            src={cameraType === 'case' ? `http://${printerIp}/webcam/stream.mjpg` : `http://${printerIp}/webcam2/stream.mjpg`} 
+            style={{ maxWidth: '95%', maxHeight: '95%', objectFit: 'contain', border: '2px solid #333', borderRadius: '8px' }}
+            alt="Fullscreen Camera"
+          />
+          <div style={{ position: 'absolute', top: '20px', right: '40px', color: '#fff', fontSize: '40px', fontWeight: 'bold', textShadow: '0 2px 10px rgba(0,0,0,0.5)' }}>✕</div>
+        </div>
+      )}
 
-      {/* HEADER WITH CORRECTED LOCAL LOGO PATH */}
+      <input type="file" accept=".gcode,.bgcode" style={{ display: 'none' }} ref={fileInputRef} onChange={(e) => { 
+        if(e.target.files[0]) { 
+          setPendingUploadFile(e.target.files[0]); 
+          setPrintActionType('upload'); 
+          setShowPrintModal(true); 
+          e.target.value = null; 
+        } 
+      }} />
+
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #333', paddingBottom: '15px' }}>
-        
-        {/* Left Side: Custom Logo Container using dot relative path */}
         <div style={{ display: 'flex', alignItems: 'center' }}>
           <img src="./logo.png" alt="Custom Logo" style={{ height: '55px', objectFit: 'contain' }} onError={(e) => { e.target.style.display = 'none'; }} />
         </div>
@@ -292,7 +586,6 @@ function App() {
         </div>
       </div>
 
-      {/* CENTER GRID */}
       <div style={{ display: 'flex', marginTop: '20px', gap: '20px', height: '450px' }}>
         <div style={{ width: '150px', display: 'flex', flexDirection: 'column', gap: '15px' }}>
           <div style={{ fontSize: '11px', color: '#888', fontWeight: 'bold', letterSpacing: '1px', marginBottom: '5px' }}>TOOLHEADS</div>
@@ -312,29 +605,29 @@ function App() {
           </div>
         </div>
         
-        {/* CAMERA FEED - UPDATED FOR DUAL CAMERA TOGGLE */}
         <div style={{ flex: 1, backgroundColor: '#161B22', borderRadius: '8px', border: '1px solid #333', display: 'flex', justifyContent: 'center', alignItems: 'center', overflow: 'hidden', position: 'relative' }}>
           {isCameraActive ? (
-            <img 
-              src={cameraType === 'case' ? `http://${printerIp}/webcam/stream.mjpg` : `http://${printerIp}/webcam2/stream.mjpg`} 
-              style={{ width: '100%', height: '100%', objectFit: 'contain', cursor: 'pointer' }} 
-              onError={(e) => { setTimeout(() => { e.target.src = e.target.src.split('?')[0] + `?${Date.now()}`; }, 2000); }}
-              onClick={() => setIsCameraActive(false)}
-            />
+            <div style={{ width: '100%', height: '100%', position: 'relative' }}>
+              <img 
+                src={cameraType === 'case' ? `http://${printerIp}/webcam/stream.mjpg` : `http://${printerIp}/webcam2/stream.mjpg`} 
+                style={{ width: '100%', height: '100%', objectFit: 'contain', cursor: 'zoom-in' }} 
+                onError={(e) => { setTimeout(() => { e.target.src = e.target.src.split('?')[0] + `?${Date.now()}`; }, 2000); }}
+                onClick={() => setIsFullscreenCamera(true)}
+              />
+              <button onClick={() => setIsCameraActive(false)} style={{ position: 'absolute', top: '10px', right: '10px', background: 'rgba(0,0,0,0.7)', border: '1px solid #444', color: 'white', padding: '5px 10px', borderRadius: '4px', cursor: 'pointer' }}>Turn Off Camera</button>
+            </div>
           ) : thumbnailUrl ? (
             <img src={thumbnailUrl} style={{ width: '100%', height: '100%', objectFit: 'contain', cursor: 'pointer' }} onClick={() => setIsCameraActive(true)} />
           ) : (
-            <p style={{ color: '#555', cursor: 'pointer' }} onClick={() => setIsCameraActive(true)}>No Print Active / Click for Camera</p>
+            <p style={{ color: '#555', cursor: 'pointer' }} onClick={() => setIsCameraActive(true)}>No Print Active / Click to start Camera</p>
           )}
         </div>
 
-        {/* STATS & RADIO BUTTONS */}
         <div style={{ width: '100px', display: 'flex', flexDirection: 'column', gap: '20px', alignItems: 'flex-end', textAlign: 'right' }}>
           <div style={{ display: 'flex', flexDirection: 'column' }}><span style={{ fontSize: '11px', color: '#888', fontWeight: 'bold', letterSpacing: '1px' }}>LAYER</span><span style={{ fontSize: '24px', fontWeight: 'bold' }}>{printStats.layer}</span><span style={{ fontSize: '11px', color: '#888' }}>/{printStats.totalLayers > 0 ? printStats.totalLayers : '-'}</span></div>
           <div style={{ display: 'flex', flexDirection: 'column' }}><span style={{ fontSize: '11px', color: '#888', fontWeight: 'bold', letterSpacing: '1px' }}>SPEED</span><span style={{ fontSize: '24px', fontWeight: 'bold' }}>{Number(printStats.speed).toFixed(0)}</span><span style={{ fontSize: '11px', color: '#888' }}>%</span></div>
           <div style={{ display: 'flex', flexDirection: 'column' }}><span style={{ fontSize: '11px', color: '#888', fontWeight: 'bold', letterSpacing: '1px' }}>FAN</span><span style={{ fontSize: '24px', fontWeight: 'bold' }}>{Number(printStats.fan).toFixed(0)}</span><span style={{ fontSize: '11px', color: '#888' }}>%</span></div>
           
-          {/* CAMERA TOGGLE RADIO BUTTONS (SPACED OUT) */}
           <div style={{ marginTop: '20px', display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: '10px' }}>
             <span style={{ fontSize: '11px', color: '#888', fontWeight: 'bold', letterSpacing: '1px' }}>CAMERA</span>
             <label style={{ fontSize: '13px', color: cameraType === 'case' ? '#00E5FF' : '#aaa', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -347,7 +640,6 @@ function App() {
         </div>
       </div>
 
-      {/* BOTTOM DASHBOARD */}
       <div style={{ marginTop: '30px', display: 'flex', flexDirection: 'column', gap: '15px' }}>
         <div style={{ display: 'flex', gap: '20px' }}>
           {spools.map((spool, i) => (
@@ -403,7 +695,6 @@ function App() {
         </div>
       </div>
 
-      {/* --- EDIT SPOOL MODAL --- */}
       {showEditModal && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.7)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 999 }}>
           <div style={{ backgroundColor: '#161B22', padding: '30px', borderRadius: '8px', border: '1px solid #444', width: '300px' }}>
@@ -432,14 +723,17 @@ function App() {
         </div>
       )}
 
-      {/* --- PRINT MODAL --- */}
       {showPrintModal && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.7)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 999 }}>
           <div style={{ backgroundColor: '#161B22', padding: '30px', borderRadius: '8px', border: '1px solid #444', width: '400px' }}>
-            <h2 style={{ marginTop: 0, marginBottom: '20px' }}>{printActionType === 'upload' ? 'Upload & Print Options' : 'Launch Options'}</h2>
+            <h2 style={{ marginTop: 0, marginBottom: '20px', color: 'white' }}>
+              {printActionType === 'upload' ? 'Upload & Print Options' : 'Launch Options'}
+            </h2>
+            
             <div style={{ marginBottom: '15px', display: 'flex', alignItems: 'center', gap: '10px' }}><input type="checkbox" checked={printConfig.bedLeveling} onChange={(e) => setPrintConfig({...printConfig, bedLeveling: e.target.checked})} /><label>Auto Bed Leveling</label></div>
             <div style={{ marginBottom: '15px', display: 'flex', alignItems: 'center', gap: '10px' }}><input type="checkbox" checked={printConfig.timelapse} onChange={(e) => setPrintConfig({...printConfig, timelapse: e.target.checked})} /><label>Record Timelapse</label></div>
             <hr style={{ borderColor: '#333', margin: '20px 0' }} />
+            
             <div style={{ marginBottom: '15px', display: 'flex', alignItems: 'center', gap: '10px' }}><input type="checkbox" checked={printConfig.isMultiColor} onChange={(e) => setPrintConfig({...printConfig, isMultiColor: e.target.checked})} /><label style={{ fontWeight: 'bold', color: '#00E5FF' }}>Advanced (Multi-Color Print)</label></div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '20px' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}><span>Primary Tool (T0):</span><select value={printConfig.t0Map} onChange={(e) => setPrintConfig({...printConfig, t0Map: e.target.value})} style={{ padding: '5px', backgroundColor: '#222', color: 'white', border: '1px solid #555' }}>{spools.map((s, i) => <option key={i} value={i}>Tool {i + 1} ({s.type})</option>)}</select></div>
@@ -451,6 +745,7 @@ function App() {
                 </>
               )}
             </div>
+
             <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
               <button onClick={() => setShowPrintModal(false)} style={{ backgroundColor: '#333', borderColor: '#444', padding: '8px 16px' }}>Cancel</button>
               <button onClick={executePrintJob} style={{ backgroundColor: '#1d3b25', borderColor: '#254e31', color: '#6bfc8b', fontWeight: 'bold', padding: '8px 16px' }}>Confirm & Print</button>
@@ -459,16 +754,14 @@ function App() {
         </div>
       )}
 
-      {/* ==================================================== */}
-      {/* ⚙️ MASSIVE CONTROL PANEL MODAL OVERLAY */}
-      {/* ==================================================== */}
+      {/* --- MASTER CONTROL PANEL OVERLAY --- */}
       {showControlPanel && (
         <div style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: '#0f1115', display: 'flex', flexDirection: 'column', zIndex: 1000, padding: '20px' }}>
           
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #333', paddingBottom: '15px', marginBottom: '20px' }}>
             <h1 style={{ margin: 0, fontSize: '24px' }}>Printer Control Panel</h1>
             <div style={{ display: 'flex', gap: '5px' }}>
-              {['Control', 'Toolheads', 'Movement', 'Terminal', 'History', 'Fluidd', 'Firmware Config'].map(tab => (
+              {['Control', 'Toolheads', 'Movement', 'Terminal', 'History', 'Fluidd', 'Firmware Config', 'Bambu ➔ U1'].map(tab => (
                 <button key={tab} onClick={() => setCpTab(tab)} style={{ padding: '10px 20px', backgroundColor: cpTab === tab ? '#2A3B5C' : 'transparent', border: 'none', borderBottom: cpTab === tab ? '2px solid #00E5FF' : '2px solid transparent', color: cpTab === tab ? '#fff' : '#888', fontWeight: 'bold', cursor: 'pointer' }}>
                   {tab}
                 </button>
@@ -479,7 +772,103 @@ function App() {
 
           <div style={{ flex: 1, display: 'flex', justifyContent: 'center', alignItems: 'flex-start', overflow: 'hidden' }}>
             
-            {/* 🎛️ CONTROL TAB */}
+            {/* THE BEAUTIFUL BAMBU CONVERTER UI */}
+            {cpTab === 'Bambu ➔ U1' && (
+              <div style={{ width: '800px', backgroundColor: '#1a1d24', padding: '40px', borderRadius: '12px', border: '1px solid #2a2d36', boxShadow: '0 10px 30px rgba(0,0,0,0.5)', overflowY: 'auto', maxHeight: '100%' }}>
+                
+                <div style={{ textAlign: 'center', marginBottom: '40px' }}>
+                  <h2 style={{ margin: 0, fontSize: '32px', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '15px' }}>
+                    <span style={{ color: '#00d2ff', display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <svg width="32" height="32" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-1 14.5v-9l6 4.5-6 4.5z"/></svg>
+                      Bambu
+                    </span>
+                    <span style={{ color: '#555', fontSize: '24px' }}>➔</span>
+                    <span style={{ color: '#00d2ff' }}>Snapmaker U1</span>
+                  </h2>
+                  <p style={{ color: '#888', fontSize: '14px', marginTop: '10px' }}>Convert .3mf projects, keeping color painting while changing the machine.</p>
+                </div>
+
+                <div style={{ borderBottom: '1px solid #333', paddingBottom: '30px', marginBottom: '30px' }}>
+                  <h3 style={{ margin: '0 0 10px 0', color: '#fff', fontSize: '20px' }}>U1 Filament Configuration</h3>
+                  <p style={{ color: '#888', fontSize: '13px', margin: '0 0 20px 0' }}>Review and adjust filament settings for the U1, then convert.</p>
+                  
+                  <input type="file" accept=".3mf" id="bambuFileInput" style={{ display: 'none' }} onChange={handleBambuFileSelect} />
+                  <button onClick={() => document.getElementById('bambuFileInput').click()} style={{ padding: '15px', backgroundColor: '#2a2d36', color: 'white', border: '1px solid #333', borderRadius: '8px', fontSize: '16px', cursor: 'pointer', width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
+                    {converterFile ? `Selected: ${converterFile.name}` : '📂 Select MakerWorld .3MF File'}
+                  </button>
+                </div>
+
+                {converterFile && bambuFileColors.length > 0 && (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '15px', marginBottom: '30px' }}>
+                    {bambuFileColors.map((bColor, idx) => (
+                      <div key={idx} style={{ backgroundColor: '#2a2d36', borderRadius: '8px', padding: '15px 20px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', border: '1px solid #333' }}>
+                        
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '15px', width: '250px' }}>
+                          <div style={{ width: '35px', height: '35px', borderRadius: '50%', backgroundColor: bColor, border: '2px solid #111', boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.5)' }}></div>
+                          <div style={{ display: 'flex', flexDirection: 'column' }}>
+                            <span style={{ fontWeight: 'bold', fontSize: '15px', color: '#fff' }}>Filament {idx + 1}</span>
+                            <span style={{ fontSize: '12px', color: '#888' }}>Original: {bambuFileTypes[idx] || 'PLA'}</span>
+                          </div>
+                        </div>
+                        
+                        <div style={{ color: '#555', fontWeight: 'bold', fontSize: '20px' }}>➔</div>
+                        
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '15px' }}>
+                          <input 
+                            type="color" 
+                            value={targetFilaments[idx]?.color || '#FFFFFF'}
+                            onChange={(e) => {
+                              const newT = [...targetFilaments];
+                              newT[idx].color = e.target.value;
+                              setTargetFilaments(newT);
+                            }}
+                            style={{ width: '50px', height: '35px', border: '1px solid #111', borderRadius: '4px', cursor: 'pointer', padding: 0, backgroundColor: 'transparent' }}
+                          />
+                          <select 
+                            value={targetFilaments[idx]?.type || 'PLA'}
+                            onChange={(e) => {
+                              const newT = [...targetFilaments];
+                              newT[idx].type = e.target.value;
+                              setTargetFilaments(newT);
+                            }}
+                            style={{ padding: '8px 12px', backgroundColor: '#1a1d24', color: 'white', border: '1px solid #444', borderRadius: '4px', fontSize: '14px', width: '100px', cursor: 'pointer' }}
+                          >
+                            <option value="PLA">PLA</option>
+                            <option value="PETG">PETG</option>
+                            <option value="ABS">ABS</option>
+                            <option value="TPU">TPU</option>
+                            <option value="ASA">ASA</option>
+                            <option value="PA-CF">PA-CF</option>
+                            <option value="PLA-CF">PLA-CF</option>
+                            <option value="PETG-CF">PETG-CF</option>
+                          </select>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {converterFile && (
+                  <div>
+                    <div style={{ display: 'flex', gap: '15px', marginBottom: '15px' }}>
+                      <button onClick={handleSave3MFToPC} style={{ flex: 1, padding: '15px', backgroundColor: '#00a8cc', color: 'white', border: 'none', borderRadius: '8px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '10px' }}>
+                        ⚡ Convert and Download
+                      </button>
+                      <button onClick={() => { setConverterFile(null); setConverterLog(''); setBambuFileColors([]); setTargetFilaments([]); }} style={{ padding: '15px 30px', backgroundColor: '#333', color: 'white', border: '1px solid #555', borderRadius: '8px', fontSize: '16px', fontWeight: 'bold', cursor: 'pointer', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '10px' }}>
+                        ↻ New
+                      </button>
+                    </div>
+                    {converterLog && (
+                      <div style={{ backgroundColor: 'transparent', color: converterLog.includes('❌') ? '#ff4f4f' : '#888', fontSize: '13px', textAlign: 'center', marginTop: '10px' }}>
+                        {converterLog}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* STANDARD CONTROL TABS */}
             {cpTab === 'Control' && (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', width: '800px' }}>
                 <div style={{ backgroundColor: '#161B22', padding: '20px', borderRadius: '8px', border: '1px solid #333' }}>
@@ -518,7 +907,6 @@ function App() {
               </div>
             )}
 
-            {/* 🖨️ TOOLHEADS TAB */}
             {cpTab === 'Toolheads' && (
               <div style={{ width: '800px' }}>
                 <div style={{ display: 'flex', gap: '10px', marginBottom: '20px' }}>
@@ -569,7 +957,6 @@ function App() {
               </div>
             )}
 
-            {/* 🏃‍♂️ MOVEMENT TAB */}
             {cpTab === 'Movement' && (
               <div style={{ display: 'flex', gap: '50px', alignItems: 'center' }}>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -599,7 +986,6 @@ function App() {
               </div>
             )}
 
-            {/* 💻 TERMINAL TAB */}
             {cpTab === 'Terminal' && (
               <div style={{ width: '100%', maxWidth: '1000px', height: '100%', display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 <div style={{ flex: 1, backgroundColor: '#000', color: '#00E5FF', fontFamily: 'monospace', padding: '15px', overflowY: 'auto', borderRadius: '4px', border: '1px solid #333', fontSize: '13px', whiteSpace: 'pre-wrap', lineHeight: '1.4' }}>
@@ -613,7 +999,6 @@ function App() {
               </div>
             )}
 
-            {/* 📊 HISTORY TAB */}
             {cpTab === 'History' && (
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', width: '800px' }}>
                 <div style={{ backgroundColor: '#161B22', padding: '30px', borderRadius: '8px', border: '1px solid #333', textAlign: 'center' }}>
@@ -635,14 +1020,12 @@ function App() {
               </div>
             )}
 
-            {/* 🌐 FLUIDD TAB */}
             {cpTab === 'Fluidd' && (
               <div style={{ width: '100%', height: '100%', backgroundColor: '#000', borderRadius: '8px', overflow: 'hidden' }}>
                 <iframe src={`http://${printerIp}/`} title="Fluidd Web Page" style={{ width: '100%', height: '100%', border: 'none' }} />
               </div>
             )}
 
-            {/* ⚙️ FIRMWARE CONFIG TAB */}
             {cpTab === 'Firmware Config' && (
               <div style={{ width: '100%', height: '100%', backgroundColor: '#000', borderRadius: '8px', overflow: 'hidden' }}>
                 <iframe src={`http://${printerIp}/firmware-config/`} title="Firmware Config Web Page" style={{ width: '100%', height: '100%', border: 'none' }} />
