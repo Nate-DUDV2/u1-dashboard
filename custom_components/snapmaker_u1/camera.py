@@ -10,7 +10,6 @@ _LOGGER = logging.getLogger(__name__)
 async def async_setup_entry(hass, entry, async_add_entities):
     ip = entry.data[CONF_IP_ADDRESS]
     async_add_entities([
-        # We flag the USB camera so the script knows to treat it differently
         SnapmakerCamera(hass, ip, "Case Camera", f"http://{ip}/webcam/stream.mjpg", "case_cam", is_usb=False),
         SnapmakerCamera(hass, ip, "USB Camera", f"http://{ip}/webcam2/stream.mjpg", "usb_cam", is_usb=True)
     ])
@@ -53,12 +52,11 @@ class SnapmakerCamera(Camera):
         return None
 
     async def handle_async_mjpeg_stream(self, request):
-        # THE FIX: If it's the USB camera, we DO NOT use the straight pipe.
-        # super().handle_async_mjpeg_stream forces HA to natively transcode the snapshot images into a clean video!
+        # Force HA to transcode the USB stream so iOS Safari on LTE can read it cleanly
         if self.is_usb:
             return await super().handle_async_mjpeg_stream(request)
 
-        # For the Case Camera, use the straight pipe because we know the phone likes it.
+        # Fast proxy pipe for the standard Case Camera
         session = async_get_clientsession(self.hass)
         try:
             return await async_aiohttp_proxy_web(self.hass, request, session.get(self.stream_url))

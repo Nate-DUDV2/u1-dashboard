@@ -197,7 +197,7 @@ class SnapmakerBaseCard extends LitElement {
 }
 
 // ==========================================
-// 1. STATUS CARD 
+// 1. STATUS CARD
 // ==========================================
 class SnapmakerStatusCard extends SnapmakerBaseCard {
   static get properties() { 
@@ -253,12 +253,15 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
       this._cameraType = 'case';
     }
 
-    const currentFile = this._getState('current_file');
-    if (currentFile && currentFile !== '—' && currentFile !== this._lastFetchedFile) {
-      this._lastFetchedFile = currentFile;
+    let activeFile = this._liveData?.print_stats?.filename;
+    if (!activeFile) activeFile = this._getState('filename');
+    if (activeFile === '—') activeFile = this._getState('current_file');
+
+    if (activeFile && activeFile !== '—' && activeFile !== this._lastFetchedFile) {
+      this._lastFetchedFile = activeFile;
       const ip = this._getIpFromEntity();
       try {
-        const res = await fetch('http://' + ip + ':7125/server/files/metadata?filename=' + encodeURIComponent(currentFile));
+        const res = await fetch('http://' + ip + ':7125/server/files/metadata?filename=' + encodeURIComponent(activeFile));
         const data = await res.json();
         const thumbs = data.result?.thumbnails;
         if (thumbs && thumbs.length > 0) {
@@ -293,7 +296,28 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
     const speedRaw = this._liveData?.gcode_move?.speed_factor;
     const speed = isPreview ? '100' : (speedRaw !== undefined ? (speedRaw * 100).toFixed(0) : (this._getState('print_speed') === '—' ? '0' : this._getState('print_speed')));
 
-    const currentFileStr = isPreview ? 'Awesome_Vase_Print.gcode' : (this._getState('current_file') !== '—' ? this._getState('current_file') : 'Idle');
+    // --- FILENAME FIX ---
+    let rawFile = this._liveData?.print_stats?.filename;
+    if (!rawFile) {
+      const fEnt = this._getDerivedEntity('filename');
+      rawFile = (fEnt && fEnt.state !== 'unknown') ? fEnt.state : this._getState('current_file');
+    }
+    let currentFileStr = isPreview ? 'Awesome_Vase_Print.gcode' : 'Idle';
+    if (!isPreview && rawFile && rawFile !== '—' && rawFile !== 'unknown') {
+      currentFileStr = String(rawFile).split('/').pop(); // Removes folder paths
+    }
+
+    // --- ETA CALCULATION FIX ---
+    let timeLeftStr = "";
+    if ((isPrinting || isPaused) && progRaw > 0 && progRaw < 1) {
+      const dur = this._liveData?.print_stats?.print_duration || 0;
+      if (dur > 0) {
+        const leftSecs = (dur / progRaw) - dur;
+        const h = Math.floor(leftSecs / 3600);
+        const m = Math.floor((leftSecs % 3600) / 60);
+        timeLeftStr = " - " + (h > 0 ? h + "h " : "") + m + "m left";
+      }
+    }
 
     const printerIp = isPreview ? "127.0.0.1" : this._getIpFromEntity();
     let camCaseUrl = "";
@@ -335,7 +359,7 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
                                style="width: 100%; height: 100%; object-fit: contain; position: relative; z-index: 2; opacity: ${this._camLoading ? '0' : '1'}; transition: opacity 0.3s ease;" />
                         `
                       : html`
-                          <!-- WebRTC iframe for USB camera: flawless performance on iOS & Android -->
+                          <!-- WebRTC iframe for USB camera -->
                           <iframe src="${usbWebRtcUrl}" 
                                   scrolling="no"
                                   style="width: 100%; height: 100%; border: none; overflow: hidden;"
@@ -380,7 +404,9 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
 
         <div class="progress-container">
           <div class="progress-label">
-            <span style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">${currentFileStr}</span>
+            <span style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+              ${currentFileStr} <span style="opacity: 0.7;">${timeLeftStr}</span>
+            </span>
             <span>${prog}%</span>
           </div>
           <div class="progress-bar-bg"><div class="progress-bar-fill" style="width: ${prog}%;"></div></div>
@@ -406,6 +432,7 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
 if (!customElements.get("snapmaker-status-card")) {
   customElements.define("snapmaker-status-card", SnapmakerStatusCard);
 }
+
 
 // ==========================================
 // 2. AMS / SPOOL CARD
@@ -1451,9 +1478,7 @@ if (!customElements.get("snapmaker-converter-card")) {
   customElements.define("snapmaker-converter-card", SnapmakerConverterCard);
 }
 
-// -------------------------------------------------------------
-// ENSURE THE NEW CARD IS PUSHED TO THE LOVELACE PICKER
-// -------------------------------------------------------------
+
 if (typeof window.customCards === 'undefined') {
   window.customCards = [];
 }
