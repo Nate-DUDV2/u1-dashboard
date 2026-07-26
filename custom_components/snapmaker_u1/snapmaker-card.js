@@ -197,10 +197,18 @@ class SnapmakerBaseCard extends LitElement {
 }
 
 // ==========================================
-// 1. STATUS CARD
+// 1. STATUS CARD 
 // ==========================================
 class SnapmakerStatusCard extends SnapmakerBaseCard {
-  static get properties() { return { ...super.properties, _showCamera: { type: Boolean }, _thumbnailUrl: { type: String }, _cameraType: { type: String }, _camLoading: { type: Boolean } }; }
+  static get properties() { 
+    return { 
+      ...super.properties, 
+      _showCamera: { type: Boolean }, 
+      _thumbnailUrl: { type: String }, 
+      _cameraType: { type: String }, 
+      _camLoading: { type: Boolean }
+    }; 
+  }
 
   constructor() { 
     super(); 
@@ -217,8 +225,8 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
       .header { display: flex; justify-content: space-between; align-items: center; }
       .title { font-size: 18px; font-weight: 500; color: var(--primary-text-color); }
       .main-content { display: flex; gap: 16px; min-height: 200px; }
-      .camera-feed { flex: 1; background: var(--secondary-background-color); border-radius: 8px; overflow: hidden; display: flex; justify-content: center; align-items: center; cursor: pointer; position: relative; border: 1px solid var(--divider-color); }
-      .camera-feed img { width: 100%; height: 100%; object-fit: contain; }
+      .camera-feed { flex: 1; background: var(--secondary-background-color); border-radius: 8px; overflow: hidden; display: flex; justify-content: center; align-items: center; cursor: pointer; position: relative; border: 1px solid var(--divider-color); min-height: 180px; }
+      .camera-feed img, .camera-feed iframe { width: 100%; height: 100%; border: none; object-fit: contain; }
       .stats-panel { width: 100px; display: flex; flex-direction: column; gap: 12px; background: var(--secondary-background-color); padding: 12px; border-radius: 8px; border: 1px solid var(--divider-color); }
       .stat-item { display: flex; flex-direction: column; }
       .stat-label { font-size: 11px; color: var(--secondary-text-color); display: flex; align-items: center; gap: 4px; }
@@ -287,8 +295,8 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
 
     const currentFileStr = isPreview ? 'Awesome_Vase_Print.gcode' : (this._getState('current_file') !== '—' ? this._getState('current_file') : 'Idle');
 
+    const printerIp = isPreview ? "127.0.0.1" : this._getIpFromEntity();
     let camCaseUrl = "";
-    let camUsbUrl = "";
     
     if (!isPreview) {
       const ipSafe = this._getIpSafe();
@@ -296,17 +304,14 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
       const allCams = Object.keys(this.hass.states).filter(id => id.startsWith('camera.'));
       
       let activeCaseCam = this.config.case_cam || allCams.find(id => id.includes('case') && (id.includes(ipSafe) || id.includes('u1') || (nameSlug && id.includes(nameSlug))));
-      let activeUsbCam = this.config.usb_cam || allCams.find(id => id.includes('usb') && (id.includes(ipSafe) || id.includes('u1') || (nameSlug && id.includes(nameSlug))));
 
       if (activeCaseCam && this.hass.states[activeCaseCam]?.attributes?.entity_picture) {
         camCaseUrl = this.hass.states[activeCaseCam].attributes.entity_picture.replace('/api/camera_proxy/', '/api/camera_proxy_stream/');
       }
-      if (this.config.has_usb === true && activeUsbCam && this.hass.states[activeUsbCam]?.attributes?.entity_picture) {
-        camUsbUrl = this.hass.states[activeUsbCam].attributes.entity_picture.replace('/api/camera_proxy/', '/api/camera_proxy_stream/');
-      }
     }
 
-    const activeStreamUrl = this._cameraType === 'case' ? camCaseUrl : camUsbUrl;
+    // Direct WebRTC feed for USB camera (Safari & Mobile compatible)
+    const usbWebRtcUrl = 'http://' + printerIp + '/webcam2/webrtc';
 
     return html`
       <ha-card>
@@ -321,14 +326,23 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
               ? html`<div style="width:100%; height:100%; display:flex; flex-direction:column; justify-content:center; align-items:center; color:#555;"><ha-icon icon="mdi:printer-3d" style="--mdc-icon-size: 48px; margin-bottom: 8px;"></ha-icon><div>Live View</div></div>`
               : html`
                   <div style="position: relative; width: 100%; height: 100%; display: ${this._showCamera ? 'flex' : 'none'}; justify-content: center; align-items: center;">
-                    ${this._camLoading 
-                      ? html`<div style="position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:center; color:var(--secondary-text-color); font-size:12px; z-index:1;"><div class="loader"></div>Connecting Stream...</div>` 
-                      : ''}
-                    
-                    <img src="${activeStreamUrl}" 
-                         @load=${() => this._camLoading = false} 
-                         @error=${() => this._camLoading = false} 
-                         style="width: 100%; height: 100%; object-fit: contain; position: relative; z-index: 2; opacity: ${this._camLoading ? '0' : '1'}; transition: opacity 0.3s ease;" />
+                    ${this._cameraType === 'case' 
+                      ? html`
+                          ${this._camLoading ? html`<div style="position:absolute; inset:0; display:flex; flex-direction:column; justify-content:center; align-items:center; color:var(--secondary-text-color); font-size:12px; z-index:1;"><div class="loader"></div>Connecting Stream...</div>` : ''}
+                          <img src="${camCaseUrl}" 
+                               @load=${() => this._camLoading = false} 
+                               @error=${() => this._camLoading = false} 
+                               style="width: 100%; height: 100%; object-fit: contain; position: relative; z-index: 2; opacity: ${this._camLoading ? '0' : '1'}; transition: opacity 0.3s ease;" />
+                        `
+                      : html`
+                          <!-- WebRTC iframe for USB camera: flawless performance on iOS & Android -->
+                          <iframe src="${usbWebRtcUrl}" 
+                                  scrolling="no"
+                                  style="width: 100%; height: 100%; border: none; overflow: hidden;"
+                                  @load=${() => this._camLoading = false}>
+                          </iframe>
+                        `
+                    }
                   </div>
                   
                   <div style="width: 100%; height: 100%; display: ${!this._showCamera ? 'flex' : 'none'}; flex-direction: column; justify-content: center; align-items: center;">
