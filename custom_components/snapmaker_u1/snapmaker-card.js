@@ -108,7 +108,7 @@ class SnapmakerBaseCard extends LitElement {
     const ip = this._getIpFromEntity();
     if (!ip || ip === "127.0.0.1") return;
     try {
-      const data = await this.hass.callApi('GET', `snapmaker_u1/query?ip=${ip}`);
+      const data = await this.hass.callApi('GET', 'snapmaker_u1/query?ip=' + ip);
       if (data && data.result && data.result.status) {
         this._liveData = data.result.status;
       }
@@ -143,7 +143,7 @@ class SnapmakerBaseCard extends LitElement {
     const ipSafe = this._getIpSafe();
     if (!ipSafe) return null;
     const targetSuffix = suffix.toLowerCase();
-    const entityId = Object.keys(this.hass.states).find(id => id.includes(ipSafe) && id.endsWith(`_${targetSuffix}`));
+    const entityId = Object.keys(this.hass.states).find(id => id.includes(ipSafe) && id.endsWith('_' + targetSuffix));
     return entityId ? this.hass.states[entityId] : null;
   }
 
@@ -157,8 +157,8 @@ class SnapmakerBaseCard extends LitElement {
     if (!toast) {
       toast = document.createElement('div');
       toast.id = 'sm-toast';
-      toast.style.cssText = `position: absolute; top: 16px; right: 16px; background: #161B22; border: 1px solid #214A29; border-left: 4px solid #6BCB77; padding: 12px 16px; border-radius: 6px; color: white; box-shadow: 0 4px 12px rgba(0,0,0,0.5); opacity: 0; transition: opacity 0.3s; z-index: 9999; pointer-events: none; display: flex; align-items: center; gap: 10px; max-width: 80%;`;
-      toast.innerHTML = `<div id="sm-toast-dot" style="width:10px; height:10px; border-radius:50%; background:#6BCB77; flex-shrink:0;"></div><div><div id="sm-toast-title" style="font-weight:bold; font-size:14px; margin-bottom:2px;"></div><div id="sm-toast-msg" style="font-size:12px; color:#aaa;"></div></div>`;
+      toast.style.cssText = "position: absolute; top: 16px; right: 16px; background: #161B22; border: 1px solid #214A29; border-left: 4px solid #6BCB77; padding: 12px 16px; border-radius: 6px; color: white; box-shadow: 0 4px 12px rgba(0,0,0,0.5); opacity: 0; transition: opacity 0.3s; z-index: 9999; pointer-events: none; display: flex; align-items: center; gap: 10px; max-width: 80%;";
+      toast.innerHTML = '<div id="sm-toast-dot" style="width:10px; height:10px; border-radius:50%; background:#6BCB77; flex-shrink:0;"></div><div><div id="sm-toast-title" style="font-weight:bold; font-size:14px; margin-bottom:2px;"></div><div id="sm-toast-msg" style="font-size:12px; color:#aaa;"></div></div>';
       this.shadowRoot.appendChild(toast);
     }
     this.shadowRoot.getElementById('sm-toast-title').innerText = title;
@@ -189,7 +189,7 @@ class SnapmakerBaseCard extends LitElement {
     } else {
       const ip = this._getIpFromEntity();
       try {
-        await fetch(`http://${ip}:7125/printer/gcode/script?script=${encodeURIComponent(gcode)}`, { method: "POST" });
+        await fetch('http://' + ip + ':7125/printer/gcode/script?script=' + encodeURIComponent(gcode), { method: "POST" });
         this._showToast("Command Sent", isMacro ? "Macro Sent" : gcode);
       } catch(e) { this._showToast("Send Failed", "Terminal Entity Missing.", true); }
     }
@@ -231,7 +231,6 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
       .btn { flex: 1; padding: 12px; font-size: 14px; font-weight: bold; border-radius: 6px; cursor: pointer; border: none; text-align: center; transition: 0.2s; }
       .btn:disabled { opacity: 0.4; cursor: not-allowed; }
       .interactive-stat:hover { opacity: 0.7; cursor: pointer; }
-      
       .loader { border: 3px solid var(--divider-color); border-top: 3px solid var(--primary-color); border-radius: 50%; width: 24px; height: 24px; animation: spin 1s linear infinite; margin-bottom: 8px; }
       @keyframes spin { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
     `;
@@ -251,12 +250,12 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
       this._lastFetchedFile = currentFile;
       const ip = this._getIpFromEntity();
       try {
-        const res = await fetch(`http://${ip}:7125/server/files/metadata?filename=${encodeURIComponent(currentFile)}`);
+        const res = await fetch('http://' + ip + ':7125/server/files/metadata?filename=' + encodeURIComponent(currentFile));
         const data = await res.json();
         const thumbs = data.result?.thumbnails;
         if (thumbs && thumbs.length > 0) {
           const path = thumbs[thumbs.length - 1].relative_path;
-          this._thumbnailUrl = `http://${ip}:7125/server/files/gcodes/${encodeURIComponent(path).replace(/%2F/g, '/')}`;
+          this._thumbnailUrl = 'http://' + ip + ':7125/server/files/gcodes/' + encodeURIComponent(path).replace(/%2F/g, '/');
         } else this._thumbnailUrl = null;
       } catch (e) { this._thumbnailUrl = null; }
     }
@@ -299,7 +298,6 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
       let activeCaseCam = this.config.case_cam || allCams.find(id => id.includes('case') && (id.includes(ipSafe) || id.includes('u1') || (nameSlug && id.includes(nameSlug))));
       let activeUsbCam = this.config.usb_cam || allCams.find(id => id.includes('usb') && (id.includes(ipSafe) || id.includes('u1') || (nameSlug && id.includes(nameSlug))));
 
-      // THE CLEANUP: Both cameras are now treated identically, pulling the perfect proxy stream created by the backend fix.
       if (activeCaseCam && this.hass.states[activeCaseCam]?.attributes?.entity_picture) {
         camCaseUrl = this.hass.states[activeCaseCam].attributes.entity_picture.replace('/api/camera_proxy/', '/api/camera_proxy_stream/');
       }
@@ -343,7 +341,7 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
             }
           </div>
           <div class="stats-panel">
-            <div class="stat-item interactive-stat" @click=${() => { if(!isPreview) { const t = prompt("Set Bed Temperature (°C):", "60"); if (t) this._sendGcode(`M140 S${t}`); }}}>
+            <div class="stat-item interactive-stat" @click=${() => { if(!isPreview) { const t = prompt("Set Bed Temperature (°C):", "60"); if (t) this._sendGcode('M140 S' + t); }}}>
               <span class="stat-label">Bed</span>
               <span class="stat-value">${bedTemp}°C</span>
             </div>
@@ -435,17 +433,17 @@ class SnapmakerSpoolCard extends SnapmakerBaseCard {
     `;
   }
 
-  _runAttachMacro(ext) { this._sendGcode(ext === 0 ? "pick_extruder" : `pick_extruder${ext}`); }
-  _runDetachMacro(ext) { this._sendGcode(ext === 0 ? "park_extruder" : `park_extruder${ext}`); }
+  _runAttachMacro(ext) { this._sendGcode(ext === 0 ? "pick_extruder" : 'pick_extruder' + ext); }
+  _runDetachMacro(ext) { this._sendGcode(ext === 0 ? "park_extruder" : 'park_extruder' + ext); }
   _runLoadMacro(ext) {
-    const pickMacro = ext === 0 ? "pick_extruder" : `pick_extruder${ext}`;
-    const toolName = ext === 0 ? "extruder" : `extruder${ext}`;
-    this._sendGcode(`${pickMacro}\nACTIVATE_EXTRUDER EXTRUDER=${toolName}\nAUTO_FEEDING EXTRUDER=${ext} LOAD=1`);
+    const pickMacro = ext === 0 ? "pick_extruder" : 'pick_extruder' + ext;
+    const toolName = ext === 0 ? "extruder" : 'extruder' + ext;
+    this._sendGcode(pickMacro + '\nACTIVATE_EXTRUDER EXTRUDER=' + toolName + '\nAUTO_FEEDING EXTRUDER=' + ext + ' LOAD=1');
   }
   _runUnloadMacro(ext) {
-    const pickMacro = ext === 0 ? "pick_extruder" : `pick_extruder${ext}`;
-    const toolName = ext === 0 ? "extruder" : `extruder${ext}`;
-    this._sendGcode(`${pickMacro}\nACTIVATE_EXTRUDER EXTRUDER=${toolName}\nINNER_FILAMENT_UNLOAD`);
+    const pickMacro = ext === 0 ? "pick_extruder" : 'pick_extruder' + ext;
+    const toolName = ext === 0 ? "extruder" : 'extruder' + ext;
+    this._sendGcode(pickMacro + '\nACTIVATE_EXTRUDER EXTRUDER=' + toolName + '\nINNER_FILAMENT_UNLOAD');
   }
 
   _handleAddCustomMaterial() {
@@ -462,7 +460,7 @@ class SnapmakerSpoolCard extends SnapmakerBaseCard {
       }, 50);
     } else {
       const selectBox = this.shadowRoot.getElementById('spool_mat_select');
-      if (selectBox) selectBox.value = this._getState(`tool_${this._selectedTool + 1}_spool`);
+      if (selectBox) selectBox.value = this._getState('tool_' + (this._selectedTool + 1) + '_spool');
     }
   }
 
@@ -472,7 +470,7 @@ class SnapmakerSpoolCard extends SnapmakerBaseCard {
     this.hass.callService("snapmaker_u1", "edit_spool", {
       ip_address: this._getIpFromEntity(), tool: this._selectedTool, material: matInput, color: col
     });
-    this._showToast("Spool Saved", `Saved settings for Tool ${this._selectedTool + 1}`);
+    this._showToast("Spool Saved", "Saved settings for Tool " + (this._selectedTool + 1));
     this._selectedTool = null;
   }
 
@@ -482,7 +480,7 @@ class SnapmakerSpoolCard extends SnapmakerBaseCard {
     const mockCols = ["#e91e63", "#00bcd4", "#ff9800", "#444444"];
 
     const allMaterials = [...this._baseMaterials, ...this._customMaterials];
-    const currentMat = (this._selectedTool !== null && !isPreview) ? this._getState(`tool_${this._selectedTool + 1}_spool`) : "PLA";
+    const currentMat = (this._selectedTool !== null && !isPreview) ? this._getState('tool_' + (this._selectedTool + 1) + '_spool') : "PLA";
     const extKeys = ['extruder', 'extruder1', 'extruder2', 'extruder3'];
 
     return html`
@@ -490,8 +488,8 @@ class SnapmakerSpoolCard extends SnapmakerBaseCard {
         <div class="title">Toolheads</div>
         <div class="spool-grid">
           ${[1, 2, 3, 4].map(i => {
-            const mat = isPreview ? mockMats[i-1] : this._getState(`tool_${i}_spool`);
-            const col = isPreview ? mockCols[i-1] : (this._getAttr(`tool_${i}_spool`, 'hex_color') || '#2c313c');
+            const mat = isPreview ? mockMats[i-1] : this._getState('tool_' + i + '_spool');
+            const col = isPreview ? mockCols[i-1] : (this._getAttr('tool_' + i + '_spool', 'hex_color') || '#2c313c');
             
             let temp = "0.0";
             if (isPreview) {
@@ -524,7 +522,7 @@ class SnapmakerSpoolCard extends SnapmakerBaseCard {
                     <input type="number" id="tool_temp_input" value="200" class="input-box">
                     <button class="btn btn-save" @click=${() => {
                       const t = this.shadowRoot.getElementById('tool_temp_input').value;
-                      this._sendGcode(`M104 T${this._selectedTool} S${t}`);
+                      this._sendGcode('M104 T' + this._selectedTool + ' S' + t);
                     }}>Heat</button>
                   </div>
                 </div>
@@ -613,18 +611,18 @@ class SnapmakerControlCard extends SnapmakerBaseCard {
       const token = this.hass.auth?.data?.access_token || this.hass.connection?.options?.auth?.accessToken;
       if (!token) throw new Error("Auth token missing.");
 
-      const res = await fetch(`/api/snapmaker_u1/terminal?ip=${ip}`, { headers: { "Authorization": `Bearer ${token}` } });
-      if (!res.ok) throw new Error(`Server returned ${res.status}.`);
+      const res = await fetch('/api/snapmaker_u1/terminal?ip=' + ip, { headers: { "Authorization": "Bearer " + token } });
+      if (!res.ok) throw new Error("Server returned " + res.status);
       
       const data = await res.json();
       if (data && data.result && data.result.gcode_store) {
         const logs = data.result.gcode_store.map(item => item.message).filter(msg => msg !== 'ok');
         this._terminalHistory = logs.slice(-75); 
       } else {
-        this._terminalHistory = [`Error: Unable to parse logs.`, JSON.stringify(data)];
+        this._terminalHistory = ["Error: Unable to parse logs.", JSON.stringify(data)];
       }
     } catch(e) {
-      this._terminalHistory = [`❌ FAILED TO FETCH LOGS`, `Attempting IP: ${ip}`, `Error: ${e.message}`];
+      this._terminalHistory = ["❌ FAILED TO FETCH LOGS", "Attempting IP: " + ip, "Error: " + e.message];
     }
     this.requestUpdate();
     setTimeout(() => {
@@ -674,18 +672,18 @@ class SnapmakerControlCard extends SnapmakerBaseCard {
   _jog(axis, direction) {
     const dist = direction * this._jogStep;
     const feedrate = (axis === 'Z') ? 600 : 6000;
-    this._sendGcode(`SAVE_GCODE_STATE NAME=_ui_movement\nG91\nG1 ${axis}${dist} F${feedrate}\nRESTORE_GCODE_STATE NAME=_ui_movement`);
+    this._sendGcode('SAVE_GCODE_STATE NAME=_ui_movement\nG91\nG1 ' + axis + dist + ' F' + feedrate + '\nRESTORE_GCODE_STATE NAME=_ui_movement');
   }
 
   _extrude(distance) {
-    this._sendGcode(`T${this._extrudeTool}\nM83\nG1 E${distance} F300\nM82`);
+    this._sendGcode('T' + this._extrudeTool + '\nM83\nG1 E' + distance + ' F300\nM82');
   }
 
   _submitTerminal() {
     const i = this.shadowRoot.getElementById('gcode');
     if (i && i.value) {
       this._sendGcode(i.value);
-      this._terminalHistory = [...this._terminalHistory, `> ${i.value}`];
+      this._terminalHistory = [...this._terminalHistory, "> " + i.value];
       i.value = '';
       setTimeout(() => {
         const termDiv = this.shadowRoot.getElementById('terminal-box');
@@ -866,12 +864,12 @@ class SnapmakerStorageCard extends SnapmakerBaseCard {
 
   _deleteFile() {
     if (!this._selectedFilename) return;
-    if (confirm(`Permanently delete ${this._selectedFilename}?`)) {
+    if (confirm("Permanently delete " + this._selectedFilename + "?")) {
       this.hass.callService("snapmaker_u1", "delete_file", {
         ip_address: this._getIpFromEntity(),
         filename: this._selectedFilename
       });
-      this._showToast("File Deleted", `${this._selectedFilename} removed.`);
+      this._showToast("File Deleted", this._selectedFilename + " removed.");
       this._selectedFilename = null;
     }
   }
@@ -880,7 +878,7 @@ class SnapmakerStorageCard extends SnapmakerBaseCard {
     this._showModal = false;
 
     if (this._modalMode === 'internal') {
-      this._showToast("Starting Print", `Launching ${this._selectedFilename}...`);
+      this._showToast("Starting Print", "Launching " + this._selectedFilename + "...");
       this.hass.callService("snapmaker_u1", "start_print_job", {
         ip_address: this._getIpFromEntity(), filename: this._selectedFilename,
         bed_leveling: this._bedLeveling, timelapse: this._timelapse, multicolor: this._multiColor,
@@ -888,7 +886,7 @@ class SnapmakerStorageCard extends SnapmakerBaseCard {
         is_upload_flow: false
       });
     } else if (this._modalMode === 'upload' && this._pendingFileObj) {
-      this._showToast("Uploading...", `Sending ${this._pendingFileObj.name} to printer...`);
+      this._showToast("Uploading...", "Sending " + this._pendingFileObj.name + " to printer...");
       const formData = new FormData();
       formData.append("ip", this._getIpFromEntity());
       formData.append("t0_map", this._t0);
@@ -896,7 +894,7 @@ class SnapmakerStorageCard extends SnapmakerBaseCard {
       try {
         const token = this.hass.auth?.data?.access_token || this.hass.connection?.options?.auth?.accessToken;
         const response = await fetch("/api/snapmaker_u1/upload", { 
-          method: "POST", body: formData, headers: { "Authorization": `Bearer ${token}` } 
+          method: "POST", body: formData, headers: { "Authorization": "Bearer " + token } 
         });
         const result = await response.json();
         if (result && result.item) {
@@ -1028,10 +1026,429 @@ if (!customElements.get("snapmaker-storage-card")) {
   customElements.define("snapmaker-storage-card", SnapmakerStorageCard);
 }
 
-window.customCards = window.customCards || [];
-window.customCards.push(
-  { type: "snapmaker-status-card", name: "Snapmaker: Status", description: "Live camera, temperatures, and print progress.", preview: true },
-  { type: "snapmaker-spool-card", name: "Snapmaker: Spools", description: "AMS style filament management.", preview: true },
-  { type: "snapmaker-control-card", name: "Snapmaker: Controls", description: "Jogging, Extruder, Tuning, and Terminal.", preview: true },
-  { type: "snapmaker-storage-card", name: "Snapmaker: Storage", description: "Internal G-Code files and print launcher.", preview: true }
-);
+
+// ==========================================
+// 5. BAMBU -> U1 3MF CONVERTER CARD
+// ==========================================
+class SnapmakerConverterCard extends SnapmakerBaseCard {
+  static get properties() {
+    return {
+      ...super.properties,
+      _converterFile: { type: Object },
+      _converterLog: { type: String },
+      _bambuFileColors: { type: Array },
+      _bambuFileTypes: { type: Array },
+      _targetFilaments: { type: Array },
+      _isConverting: { type: Boolean }
+    };
+  }
+
+  constructor() {
+    super();
+    this._converterFile = null;
+    this._converterLog = '';
+    this._bambuFileColors = [];
+    this._bambuFileTypes = [];
+    this._targetFilaments = [];
+    this._isConverting = false;
+  }
+
+  async connectedCallback() {
+    super.connectedCallback();
+    if (typeof window.JSZip === 'undefined') {
+      const script = document.createElement('script');
+      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+      document.head.appendChild(script);
+    }
+  }
+
+  static get styles() {
+    return css`
+      ha-card { padding: 16px; position: relative; font-family: var(--paper-font-body1_-_font-family, sans-serif); }
+      .title-section { text-align: center; margin-bottom: 24px; padding-top: 8px; }
+      .title-conv { font-size: 20px; font-weight: 500; color: var(--primary-text-color); display: flex; align-items: center; justify-content: center; gap: 10px; }
+      .subtitle-conv { font-size: 12px; color: var(--secondary-text-color); margin-top: 4px; }
+      .upload-area { border-bottom: 1px solid var(--divider-color); padding-bottom: 20px; margin-bottom: 20px; text-align: center; }
+      .mapping-row { display: flex; align-items: center; justify-content: space-between; background: rgba(0,0,0,0.1); padding: 12px; border-radius: 8px; margin-bottom: 8px; border: 1px solid var(--divider-color); }
+      .color-box { width: 30px; height: 30px; border-radius: 50%; border: 1px solid #111; box-shadow: inset 0 2px 4px rgba(0,0,0,0.5); }
+      .log { color: var(--secondary-text-color); font-size: 13px; margin-top: 12px; text-align: center; font-weight: bold; }
+      .log.error { color: #ff4f4f; }
+      .log.success { color: #6bfc8b; }
+      .btn-conv { background: var(--secondary-background-color); color: var(--primary-text-color); border: 1px solid var(--divider-color); border-radius: 6px; padding: 12px; font-size: 14px; font-weight: bold; cursor: pointer; transition: 0.2s; width: 100%; text-align: center; }
+      .btn-conv-primary { background: #00a8cc; color: white; border: none; }
+      .btn-conv:hover:not([disabled]) { filter: brightness(1.2); }
+      .btn-conv[disabled] { opacity: 0.5; cursor: not-allowed; }
+      .loader-small { display: inline-block; width: 14px; height: 14px; border: 2px solid #fff; border-bottom-color: transparent; border-radius: 50%; animation: spin 1s linear infinite; margin-right: 8px; vertical-align: middle; }
+    `;
+  }
+
+  async _handleBambuFileSelect(e) {
+    if (typeof window.JSZip === 'undefined') {
+      this._converterLog = "JSZip library loading, please try again in 1 second.";
+      this.requestUpdate();
+      return;
+    }
+    
+    if (e.target.files && e.target.files[0]) {
+      const file = e.target.files[0];
+      this._converterFile = file;
+      this._converterLog = "Reading Original Bambu Colors...";
+      this.requestUpdate();
+
+      try {
+        const zip = new window.JSZip();
+        const loadedZip = await zip.loadAsync(file);
+        const projFile = loadedZip.file("Metadata/project_settings.config");
+
+        if (projFile) {
+          const text = await projFile.async("text");
+          const parsed = JSON.parse(text);
+
+          const rawColors = parsed.filament_colour || [];
+          const rawTypes = parsed.filament_type || [];
+
+          if (rawColors.length > 0) {
+            const hexColors = rawColors.map(c => typeof c === 'string' ? c.substring(0,7) : '#1A1A1A');
+            const types = rawColors.map((_, i) => rawTypes[i] || 'PLA');
+            this._bambuFileColors = hexColors;
+            this._bambuFileTypes = types;
+            this._targetFilaments = hexColors.map((c, i) => ({ color: c, type: types[i] || 'PLA' }));
+          } else {
+            this._bambuFileColors = ['#1A1A1A', '#FF0000', '#FFFFFF', '#FFFF00'];
+            this._bambuFileTypes = ['PLA', 'PLA', 'PLA', 'PLA'];
+            this._targetFilaments = [{ color: '#1A1A1A', type: 'PLA' }, { color: '#FF0000', type: 'PLA' }, { color: '#FFFFFF', type: 'PLA' }, { color: '#FFFF00', type: 'PLA' }];
+          }
+        }
+        this._converterLog = "";
+      } catch (err) {
+        this._converterLog = "Loaded file successfully (fallback).";
+        this._bambuFileColors = ['#1A1A1A', '#FF0000', '#FFFFFF', '#FFFF00'];
+        this._bambuFileTypes = ['PLA', 'PLA', 'PLA', 'PLA'];
+        this._targetFilaments = [{ color: '#1A1A1A', type: 'PLA' }, { color: '#FF0000', type: 'PLA' }, { color: '#FFFFFF', type: 'PLA' }, { color: '#FFFF00', type: 'PLA' }];
+      }
+      this.requestUpdate();
+    }
+  }
+
+  async _process3mfFile() {
+    if (!this._converterFile) throw new Error("No file selected!");
+    this._converterLog = 'Extracting MakerWorld .3mf file natively...';
+    this.requestUpdate();
+
+    const zip = new window.JSZip();
+    const loadedZip = await zip.loadAsync(this._converterFile);
+
+    this._converterLog = 'Transplanting hardware identity & mapping custom filament overrides...';
+    this.requestUpdate();
+
+    const u1ColorsHex7 = this._targetFilaments.map(f => {
+      let c = f.color.startsWith('#') ? f.color : '#' + f.color;
+      return c.substring(0, 7).toUpperCase();
+    });
+    const u1Types = this._targetFilaments.map(f => f.type || 'PLA');
+    const u1PresetsWithStar = u1Types.map(t => "* Snapmaker " + t);
+    const u1PresetsClean = u1Types.map(t => "Snapmaker " + t);
+
+    const projFile = loadedZip.file("Metadata/project_settings.config");
+    if (!projFile) throw new Error("Invalid 3MF: Missing project_settings.config");
+
+    let proj = {};
+    try {
+      proj = JSON.parse(await projFile.async("text"));
+    } catch (e) {
+      throw new Error("Failed to parse project_settings.config");
+    }
+
+    const arrayKeysToFlatten = [
+      "initial_layer_speed", "initial_layer_infill_speed", "outer_wall_speed",
+      "inner_wall_speed", "sparse_infill_speed", "top_surface_speed",
+      "bridge_speed", "gap_infill_speed", "internal_solid_infill_speed",
+      "support_speed", "support_interface_speed", "travel_speed", "travel_speed_z",
+      "small_perimeter_speed", "small_perimeter_threshold", "overhang_1_4_speed", "overhang_2_4_speed", "overhang_3_4_speed", "overhang_4_4_speed",
+      "overhang_totally_speed", "vertical_shell_speed", "initial_layer_acceleration", "outer_wall_acceleration", "inner_wall_acceleration",
+      "default_acceleration", "travel_acceleration", "top_surface_acceleration", "sparse_infill_acceleration", "top_solid_infill_flow_ratio", "enable_overhang_speed"
+    ];
+
+    for (let i=0; i<arrayKeysToFlatten.length; i++) {
+      const key = arrayKeysToFlatten[i];
+      if (proj[key] && Array.isArray(proj[key]) && proj[key].length > 0) {
+        proj[key] = proj[key][0];
+      }
+    }
+
+    const u1PrinterName = "Snapmaker U1 (0.4 nozzle)";
+    const baseProcessName = "0.20 Standard @Snapmaker U1 (0.4 nozzle)";
+
+    proj["printer_model"] = "Snapmaker U1";
+    proj["printer_settings_id"] = u1PrinterName;
+    proj["printer_preset"] = u1PrinterName;
+    proj["default_printer_preset"] = u1PrinterName;
+    proj["print_settings_id"] = baseProcessName;
+    proj["default_print_profile"] = baseProcessName;
+    proj["process_preset"] = "* " + baseProcessName; 
+    proj["base_process"] = baseProcessName;
+    proj["print_compatible_printers"] = [u1PrinterName];
+    proj["compatible_printers"] = [];
+    proj["upward_compatible_machine"] = [];
+    proj["default_filament_profile"] = u1PresetsClean;
+
+    proj["printable_area"] = ["0.5x1", "270.5x1", "270.5x271", "0.5x271"];
+    proj["printable_height"] = "270.05";
+    proj["nozzle_diameter"] = ["0.4", "0.4", "0.4", "0.4"];
+    proj["nozzle_type"] = "hardened_steel";
+    proj["nozzle_volume"] = "143";
+    proj["bed_exclude_area"] = ["0x0"];
+    proj["gcode_flavor"] = "klipper";
+    proj["use_relative_e_distances"] = "1";
+
+    proj["machine_start_gcode"] = [
+      ";===== date: 20260128 =====================", "", "PRINT_START", "DEFECT_DETECTION_START", "SET_PRINT_STATS_INFO TOTAL_LAYER={total_layer_count} CURRENT_LAYER=0",
+      "TIMELAPSE_START", "M140 S{bed_temperature_initial_layer_single}", "M104 T{initial_extruder} S140", "M204 S10000", "{if chamber_cooling_mode==0}",
+      "; 保温", "SET_PURIFIER_MODE MODE=3 DESIRE_TEMP=45 FAN_SPEED=0.6 DELAY_OFF=600", "{elsif chamber_cooling_mode==2}", "; 强冷",
+      "SET_PURIFIER_MODE MODE=1 DESIRE_TEMP=42 ALARM_TEMP=45 FAN_SPEED=0.6 DELAY_OFF=0", "{else}", "; 弱冷", "SET_PURIFIER_MODE MODE=3 DESIRE_TEMP=0 FAN_SPEED=0.6 DELAY_OFF=600",
+      "{endif}", "G28 X Y", "DEFECT_DETECT_NOODLE_FIRST", ";===== 床面异物检测 ========", "T{initial_extruder}", "G90", "DEFECT_DETECTION_DETECT_BED",
+      ";===== 取放头检测 =================", "SM_PRINT_CHECK_SWITCH_EXTRUDER", "", ";===== 自动进料 & 挤出流量 & 预挤出 ======================",
+      "SM_PRINT_EXTRUDER_PREHEAT EXTRUDER=1 TEMP=140", "SM_PRINT_AUTO_FEED EXTRUDER=0", "SM_PRINT_FLOW_CALIBRATE EXTRUDER=0", "SM_PRINT_EXTRUDER_PREHEAT EXTRUDER=2 TEMP=140",
+      "SM_PRINT_AUTO_FEED EXTRUDER=1", "SM_PRINT_FLOW_CALIBRATE EXTRUDER=1", "SM_PRINT_EXTRUDER_PREHEAT EXTRUDER=3 TEMP=140", "SM_PRINT_AUTO_FEED EXTRUDER=2",
+      "SM_PRINT_FLOW_CALIBRATE EXTRUDER=2", "SM_PRINT_AUTO_FEED EXTRUDER=3", "SM_PRINT_FLOW_CALIBRATE EXTRUDER=3", "M104 S0 T0 A0", "M104 S0 T1 A0", "M104 S0 T2 A0",
+      "M104 S0 T3 A0", "M104 T{initial_extruder} S{nozzle_temperature[initial_extruder] - 90}", "", ";===== 粗回零 =================", "T{initial_extruder}",
+      "M106 S255", "M106 P2 S0", "MOVE_TO_DISCARD_FILAMENT_POSITION", "M109 T{initial_extruder} S{nozzle_temperature[initial_extruder] - 90}",
+      "ROUGHLY_CLEAN_NOZZLE_WITH_DISCARD", "MOVE_TO_XY_IDLE_POSITION_EXTRUDER", "G28 Z I140 J140", "", ";===== 检测钢板 =================", "DETECT_BED_PLATE", "",
+      ";===== 深度清洁喷嘴 =================", "G90", "G0 Z5 F10000", "MOVE_TO_DISCARD_FILAMENT_POSITION", "M109 S{nozzle_temperature[initial_extruder] - 50}",
+      "ROUGHLY_CLEAN_NOZZLE", "MOVE_TO_XY_IDLE_POSITION_EXTRUDER", "FINELY_CLEAN_NOZZLE_STAGE_1", "M104 S{nozzle_temperature[initial_extruder] - 90}",
+      "G0 Z5 F10000", "MOVE_TO_DISCARD_FILAMENT_POSITION", "ROUGHLY_CLEAN_NOZZLE", "MOVE_TO_XY_IDLE_POSITION_EXTRUDER", "FINELY_CLEAN_NOZZLE_STAGE_2", "",
+      ";===== 精回零 =================", "M106 S255", "M109 S{nozzle_temperature[initial_extruder] - 90}", "M190 S{bed_temperature_initial_layer_single}",
+      "M107 P2", "G90", "G0 Z5 F10000", "WAIT_CHAMBER_TEMP TIMEOUT=180", "{if curr_bed_type==\"High Temp Plate\"}", "G28 Z Z_OFFSET -0.07",
+      "{elsif curr_bed_type==\"Graphic Effect Plate\"}", "G28 Z Z_OFFSET -0.07", "{else}", "G28 Z", "{endif}", "", ";===== 热床调平 =================",
+      "{if curr_bed_type==\"High Temp Plate\"}", "BED_MESH_CALIBRATE PROBE_COUNT=11,11 Z_OFFSET=-0.07", "{elsif curr_bed_type==\"Graphic Effect Plate\"}",
+      "BED_MESH_CALIBRATE PROBE_COUNT=11,11 Z_OFFSET=-0.07", "{else}", "BED_MESH_CALIBRATE PROBE_COUNT=11,11", "{endif}", "", ";===== 画起始线 =================",
+      "G90", "G1 Z1.5", "G0 X85 Y1 Z2 F18000", "M109 S{nozzle_temperature_initial_layer[initial_extruder]}", "G1 Z0.2", "M83", "G1 X185 E15 F360", "G1 Z1.5", "", "G90", "M106 S0"
+    ].join("\n");
+
+    proj["machine_end_gcode"] = ["{if print_sequence == \"by object\"}", "G91", "G1 X2 Y2 Z1 F24000", "G90", "G1 Z{max_layer_z+2} F600", "{endif}", "PRINT_END", "TIMELAPSE_STOP"].join("\n");
+    proj["machine_pause_gcode"] = "M600";
+    proj["before_layer_change_gcode"] = [";BEFORE_LAYER_CHANGE", ";[layer_z]", "G92 E0", "TIMELAPSE_TAKE_FRAME", "DEFECT_DETECTION_DETECT"].join("\n");
+    proj["layer_change_gcode"] = [";AFTER_LAYER_CHANGE", ";[layer_z]", "SET_PRINT_STATS_INFO TOTAL_LAYER={total_layer_count} CURRENT_LAYER={layer_num+1}"].join("\n");
+    
+    proj["change_filament_gcode"] = [
+      ";===== date: 20251213=====================", "; Change Tool[previous_extruder] -> Tool[next_extruder] (layer [layer_num])", "{",
+      "local max_speed_toolchange = 350.0;", "local wait_for_extruder_temp = true;", "position[2] = position[2] + 2.0;",
+      "local speed_toolchange = max_speed_toolchange;", "if travel_speed < max_speed_toolchange then", "      speed_toolchange = travel_speed;", "endif",
+      "\"G91", "G1 Z1.5 F1800", "G90", "\";", "\"G1 F\" + (speed_toolchange * 60) + \"\\n\";",
+      "if wait_for_extruder_temp and not((layer_num < 0) and (next_extruder == initial_tool)) then", "      \"\\n\";", "      \"; \" + layer_num + \"\\n\";",
+      "      if layer_num == 0 then", "            \"M109 S\" + first_layer_temperature[next_extruder] + \" T\" + next_extruder + \"\\n\";", "      else",
+      "            \"M109 S\" + temperature[next_extruder] + \" T\" + next_extruder + \"\\n\";", "      endif", "endif", "\"M400\" + \"\\n\";", "\"T\" + next_extruder + \"\\n\";",
+      "if filament_type[next_extruder] == \"PVA\" then", "\"SET_VELOCITY_LIMIT ACCEL=3000\\n\";", "else", "endif",
+      "if previous_extruder != next_extruder and initial_extruder != next_extruder then", "\"SM_PRINT_PREEXTRUDE_FILAMENT INDEX=\" + next_extruder + \"\\n\";", "endif",
+      "\"G90\\n\";", "}"
+    ].join("\n");
+
+    proj["filament_colour"] = u1ColorsHex7;
+    proj["filament_multi_colors"] = u1ColorsHex7;
+    proj["extruder_colour"] = u1ColorsHex7;
+    proj["filament_type"] = u1Types;
+    
+    proj["filament_preset"] = u1PresetsWithStar;
+    proj["filament_settings_id"] = u1PresetsWithStar;
+    proj["filament_ids"] = u1PresetsWithStar;
+    proj["filament_vendor"] = new Array(u1Types.length).fill("Snapmaker");
+
+    const pad4 = (arr, fallback) => {
+      if (!Array.isArray(arr) || arr.length === 0) return [fallback, fallback, fallback, fallback];
+      const first = arr[0] || fallback;
+      return [ arr[0] || first, arr[1] || first, arr[2] || first, arr[3] || first ];
+    };
+
+    proj["filament_flow_ratio"] = pad4(proj["filament_flow_ratio"], "0.98");
+    proj["filament_prime_volume"] = pad4(proj["filament_prime_volume"], "45");
+    proj["filament_max_volumetric_speed"] = pad4(proj["filament_max_volumetric_speed"], "12");
+    proj["nozzle_temperature"] = pad4(proj["nozzle_temperature"], "220");
+    proj["nozzle_temperature_initial_layer"] = pad4(proj["nozzle_temperature_initial_layer"], "220");
+    proj["hot_plate_temp"] = pad4(proj["hot_plate_temp"], "55");
+    proj["hot_plate_temp_initial_layer"] = pad4(proj["hot_plate_temp_initial_layer"], "55");
+    proj["textured_plate_temp"] = pad4(proj["textured_plate_temp"], "55");
+    proj["textured_plate_temp_initial_layer"] = pad4(proj["textured_plate_temp_initial_layer"], "55");
+
+    if (proj["raft_first_layer_expansion"] === "-1" || proj["raft_first_layer_expansion"] === -1) proj["raft_first_layer_expansion"] = "0";
+    if (proj["tree_support_wall_count"] === "-1" || proj["tree_support_wall_count"] === -1) proj["tree_support_wall_count"] = "0";
+    ['sparse_infill_filament', 'solid_infill_filament', 'wall_filament', 'support_filament', 'support_interface_filament', 'initial_layer_infill_filament'].forEach(k => {
+      if (proj[k] === "0" || proj[k] === 0) proj[k] = "1";
+    });
+    if (["enabled", "1", "true", true].includes(proj["ensure_vertical_shell_thickness"])) {
+      proj["ensure_vertical_shell_thickness"] = "ensure_all";
+    }
+
+    const filesInMetadata = Object.keys(loadedZip.files).filter(p => p.startsWith("Metadata/"));
+    filesInMetadata.forEach(f => {
+      if (!f.includes("project_settings.config") && !f.includes("model_settings.config") && !f.includes("slice_info.config") && !f.includes("plate_")) {
+        loadedZip.remove(f);
+      }
+    });
+
+    loadedZip.file("Metadata/project_settings.config", JSON.stringify(proj, null, 2));
+
+    const sliceInfoXml = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<config>", "  <header>", "    <header_item key=\"X-BBL-Client-Type\" value=\"slicer\"/>", "    <header_item key=\"X-BBL-Client-Version\" value=\"\"/>", "  </header>", "</config>"].join("\n");
+    loadedZip.file("Metadata/slice_info.config", sliceInfoXml);
+
+    const plateFile = loadedZip.file("Metadata/plate_1.json");
+    if (plateFile) {
+      try {
+        let plateData = JSON.parse(await plateFile.async("text"));
+        plateData.filament_colors = u1ColorsHex7;
+        plateData.filament_ids = u1PresetsWithStar;
+        loadedZip.file("Metadata/plate_1.json", JSON.stringify(plateData));
+      } catch (e) {}
+    }
+
+    const modelFile = loadedZip.file("3D/3dmodel.model");
+    if (modelFile) {
+      let xmlText = await modelFile.async("text");
+      xmlText = xmlText.replace(/<metadata name="BambuStudio:.*?">.*?<\/metadata>/gi, '');
+      xmlText = xmlText.replace(/<metadata name="slicer_.*?">.*?<\/metadata>/gi, '');
+      loadedZip.file("3D/3dmodel.model", xmlText);
+    }
+
+    this._converterLog = 'Repackaging clean U1 .3mf file...';
+    this.requestUpdate();
+    return await loadedZip.generateAsync({ type: "blob", compression: "DEFLATE" });
+  }
+
+  async _handleSave3MFToPC() {
+    this._isConverting = true;
+    this.requestUpdate();
+    
+    try {
+      const new3mfBlob = await this._process3mfFile();
+      
+      let baseName = this._converterFile.name.replace(/\.3mf$/i, '');
+      // Sanitizer: Only allow letters, numbers, dots, and hyphens. Turn spaces, +, etc into _
+      baseName = baseName.replace(/[^a-zA-Z0-9.-]/g, '_'); 
+      const targetFilename = baseName + '_U1.3mf';
+      
+      const url = URL.createObjectURL(new3mfBlob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = targetFilename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+      
+      this._converterLog = '✅ Saved successfully! Ready for Snapmaker Orca.';
+      this._isConverting = false;
+      this.requestUpdate();
+      
+      setTimeout(() => { 
+        this._converterFile = null; 
+        this._converterLog = ''; 
+        this._bambuFileColors = []; 
+        this._targetFilaments = []; 
+        this.requestUpdate();
+      }, 8000);
+    } catch (err) {
+      this._isConverting = false;
+      this._converterLog = "❌ Error: " + err.message;
+      this.requestUpdate();
+    }
+  }
+
+  render() {
+    return html`
+      <ha-card>
+        <div class="title-section">
+          <div class="title-conv">
+            <ha-icon icon="mdi:swap-horizontal" style="color: var(--primary-color);"></ha-icon>
+            Bambu ➔ Snapmaker U1
+          </div>
+          <div class="subtitle-conv">Convert .3mf projects for Snapmaker Orca.</div>
+        </div>
+
+        <div class="upload-area">
+          <input type="file" id="bambuFileInput" accept=".3mf" style="display: none;" @change=${this._handleBambuFileSelect} />
+          <button class="btn-conv" @click=${() => this.shadowRoot.getElementById('bambuFileInput').click()}>
+            ${this._converterFile ? "📂 Selected: " + this._converterFile.name : "📂 Select MakerWorld .3MF File"}
+          </button>
+        </div>
+
+        ${this._converterFile && this._bambuFileColors.length > 0 ? html`
+          <div style="display: flex; flex-direction: column; gap: 8px;">
+            <div style="font-size: 12px; color: var(--secondary-text-color); margin-bottom: 4px;">U1 Filament Configuration</div>
+            
+            ${this._bambuFileColors.map((bColor, idx) => html`
+              <div class="mapping-row">
+                <div style="display: flex; align-items: center; gap: 12px; min-width: 120px;">
+                  <div class="color-box" style="background-color: ${bColor};"></div>
+                  <div style="display: flex; flex-direction: column;">
+                    <span style="font-weight: bold; font-size: 14px; color: var(--primary-text-color);">Filament ${idx + 1}</span>
+                    <span style="font-size: 11px; color: var(--secondary-text-color);">Original: ${this._bambuFileTypes[idx] || 'PLA'}</span>
+                  </div>
+                </div>
+                
+                <div style="color: var(--secondary-text-color); font-weight: bold; padding: 0 10px;">➔</div>
+                
+                <div style="display: flex; align-items: center; gap: 10px;">
+                  <input type="color" 
+                    .value=${this._targetFilaments[idx]?.color || '#FFFFFF'}
+                    @input=${(e) => {
+                      this._targetFilaments[idx].color = e.target.value;
+                      this.requestUpdate();
+                    }}
+                    style="width: 32px; height: 32px; border: none; border-radius: 4px; cursor: pointer; padding: 0; background: transparent;"
+                  />
+                  <select 
+                    .value=${this._targetFilaments[idx]?.type || 'PLA'}
+                    @change=${(e) => {
+                      this._targetFilaments[idx].type = e.target.value;
+                      this.requestUpdate();
+                    }}
+                    style="padding: 6px; background: var(--card-background-color); color: var(--primary-text-color); border: 1px solid var(--divider-color); border-radius: 4px; font-size: 13px; outline: none;"
+                  >
+                    <option value="PLA">PLA</option>
+                    <option value="PETG">PETG</option>
+                    <option value="ABS">ABS</option>
+                    <option value="TPU">TPU</option>
+                    <option value="ASA">ASA</option>
+                    <option value="PA-CF">PA-CF</option>
+                    <option value="PLA-CF">PLA-CF</option>
+                    <option value="PETG-CF">PETG-CF</option>
+                  </select>
+                </div>
+              </div>
+            `)}
+          </div>
+        ` : ''}
+
+        ${this._converterFile ? html`
+          <div style="display: flex; gap: 10px; margin-top: 20px;">
+            <button class="btn-conv btn-conv-primary" style="flex: 2;" ?disabled=${this._isConverting} @click=${this._handleSave3MFToPC}>
+              ${this._isConverting ? html`<span class="loader-small"></span> Converting...` : '⚡ Convert and Download'}
+            </button>
+            <button class="btn-conv" style="flex: 1;" ?disabled=${this._isConverting} @click=${() => { this._converterFile = null; this._converterLog = ''; this._bambuFileColors = []; this._targetFilaments = []; this.requestUpdate(); }}>↻ Reset</button>
+          </div>
+        ` : ''}
+
+        ${this._converterLog ? html`<div class="log ${this._converterLog.includes('❌') ? 'error' : this._converterLog.includes('✅') ? 'success' : ''}">${this._converterLog}</div>` : ''}
+      </ha-card>
+    `;
+  }
+}
+
+if (!customElements.get("snapmaker-converter-card")) {
+  customElements.define("snapmaker-converter-card", SnapmakerConverterCard);
+}
+
+// -------------------------------------------------------------
+// ENSURE THE NEW CARD IS PUSHED TO THE LOVELACE PICKER
+// -------------------------------------------------------------
+if (typeof window.customCards === 'undefined') {
+  window.customCards = [];
+}
+
+if (!window.customCards.some(card => card.type === "snapmaker-converter-card")) {
+  window.customCards.push({
+    type: "snapmaker-converter-card",
+    name: "Snapmaker: 3MF Converter",
+    description: "Convert Bambu Lab 3MF to Snapmaker U1.",
+    preview: true
+  });
+}
