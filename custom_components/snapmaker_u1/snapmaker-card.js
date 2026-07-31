@@ -1474,13 +1474,50 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
   }
 }
 
+// THIS IS THE LINE YOU MISSED:
 if (!customElements.get("snapmaker-converter-card")) {
   customElements.define("snapmaker-converter-card", SnapmakerConverterCard);
 }
 
+// ==========================================
+// REGISTER CARDS IN HOME ASSISTANT UI
+// ==========================================
+window.customCards = window.customCards || [];
 
-if (typeof window.customCards === 'undefined') {
-  window.customCards = [];
+if (!window.customCards.some(card => card.type === "snapmaker-status-card")) {
+  window.customCards.push({
+    type: "snapmaker-status-card",
+    name: "Snapmaker: Status",
+    description: "Live camera, ETA, and progress for the U1.",
+    preview: true
+  });
+}
+
+if (!window.customCards.some(card => card.type === "snapmaker-spool-card")) {
+  window.customCards.push({
+    type: "snapmaker-spool-card",
+    name: "Snapmaker: Spools & Tools",
+    description: "Manage toolheads and filament spools for the U1.",
+    preview: true
+  });
+}
+
+if (!window.customCards.some(card => card.type === "snapmaker-control-card")) {
+  window.customCards.push({
+    type: "snapmaker-control-card",
+    name: "Snapmaker: Control Panel",
+    description: "Jog controls, extruder controls, and Klipper terminal.",
+    preview: true
+  });
+}
+
+if (!window.customCards.some(card => card.type === "snapmaker-storage-card")) {
+  window.customCards.push({
+    type: "snapmaker-storage-card",
+    name: "Snapmaker: Storage & Launch",
+    description: "Manage G-Code files and launch prints.",
+    preview: true
+  });
 }
 
 if (!window.customCards.some(card => card.type === "snapmaker-converter-card")) {
