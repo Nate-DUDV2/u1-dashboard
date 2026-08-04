@@ -16,6 +16,7 @@ A standalone, cross-platform desktop control panel and **Home Assistant Integrat
 * **Live Adjustments:** Babystep Z-offsets, adjust fan speeds, and control global print speed on the fly.
 * **Internal Storage Manager:** View, launch, or delete G-Code files saved on the printer.
 * **Advanced Print Launching:** Configure Auto Bed Leveling, Timelapse, and Multi-Color mapping before starting a job.
+* **Bambu 3MF Converter:** Convert MakerWorld `.3mf` multi-color projects directly into Snapmaker U1 profiles inside the dashboard.
 * **Klipper Terminal:** Built-in console to send direct G-Code commands and read color-coded system logs.
 
 ---
@@ -35,17 +36,17 @@ You can run this custom dashboard natively inside Home Assistant as a blazing-fa
 1. Go to **Settings > Devices & Services > Add Integration**. Search for **Snapmaker U1** and enter your printer's IP address.
 2. Go to **Settings > Dashboards**, click the 3 dots in the top right, and select **Resources**.
 3. Click **Add Resource**.
-   * URL: `/snapmaker_u1/snapmaker-card.js?v=226`
-   * Resource Type: **JavaScript Module**
-4. Go to your Lovelace Dashboard, click **Edit**, click **Add Card**, and add the 4 custom Snapmaker cards to your UI!
+   * **URL:** `/snapmaker_u1/snapmaker-card.js`
+   * **Resource Type:** `JavaScript Module`
+4. Go to your Lovelace Dashboard, click **Edit**, click **Add Card**, and add the 5 custom Snapmaker cards to your UI!
 
 ---
 
-## 🚀 How to Run the Desktop App (End Users)
-You do not need to install anything to run the standalone desktop dashboard.
+## 💻 Standalone Desktop Application
+Prefer running the dashboard outside Home Assistant? Download pre-built standalone binaries directly from our [Releases Page](https://github.com/Nate-DUDV2/u1-dashboard/releases).
 
-1. Download the latest release for your operating system from the Releases page.
-2. Extract the `.zip` folder.
-3. **Windows:** Double-click `Snapmaker U1 Dashboard.exe`.
-4. **Linux:** Right-click the executable, check "Allow executing file as program", and run it.
-5. **macOS:** Due to Apple's Gatekeeper, you may need to right-click the app and select "Open" the first time, or allow it via System Settings > Privacy & Security.
+1. Download the latest release `.zip` for your operating system.
+2. Extract the folder.
+3. **Windows:** Run `Snapmaker U1 Dashboard.exe`.
+4. **Linux:** Grant execute permissions (`chmod +x`) and run the binary executable.
+5. **macOS:** Right-click the app and select **Open** to bypass initial unsigned Gatekeeper prompts.
