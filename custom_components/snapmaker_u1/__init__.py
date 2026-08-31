@@ -12,15 +12,12 @@ from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, Upda
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.components.http import StaticPathConfig, HomeAssistantView
 from .const import DOMAIN, CONF_IP_ADDRESS, POLL_INTERVAL
-from homeassistant.components.frontend import add_extra_js_url
-
 
 _LOGGER = logging.getLogger(__name__)
 
 PLATFORMS = ["sensor", "number", "switch", "button", "camera", "text"]
 
 class SnapmakerQueryView(HomeAssistantView):
-    """Secure Proxy for fetching real-time temps and progress."""
     url = "/api/snapmaker_u1/query"
     name = "api:snapmaker_u1:query"
     requires_auth = True
@@ -93,8 +90,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     card_path = os.path.join(os.path.dirname(__file__), "snapmaker-card.js")
     
-    # Register the static path and explicitly DISABLE cache headers (False)
-    # This prevents the browser from permanently caching old versions!
     await hass.http.async_register_static_paths([
         StaticPathConfig("/snapmaker_u1/snapmaker-card.js", card_path, False)
     ])

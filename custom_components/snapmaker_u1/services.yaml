@@ -1,0 +1,99 @@
+start_print_job:
+  name: Start Print Job
+  description: Starts a print job on the Snapmaker U1.
+  fields:
+    ip_address:
+      name: IP Address
+      required: true
+      selector:
+        text:
+    filename:
+      name: Filename
+      required: true
+      selector:
+        text:
+    bed_leveling:
+      name: Auto Bed Leveling
+      default: true
+      selector:
+        boolean:
+    timelapse:
+      name: Timelapse
+      default: false
+      selector:
+        boolean:
+    multicolor:
+      name: Multicolor Print
+      default: false
+      selector:
+        boolean:
+    t0_map:
+      name: Tool 0 Map
+      default: 0
+      selector:
+        number:
+          min: 0
+          max: 3
+    t1_map:
+      name: Tool 1 Map
+      default: 1
+      selector:
+        number:
+          min: 0
+          max: 3
+    t2_map:
+      name: Tool 2 Map
+      default: 2
+      selector:
+        number:
+          min: 0
+          max: 3
+    t3_map:
+      name: Tool 3 Map
+      default: 3
+      selector:
+        number:
+          min: 0
+          max: 3
+
+delete_file:
+  name: Delete File
+  description: Deletes a G-code file from the printer.
+  fields:
+    ip_address:
+      name: IP Address
+      required: true
+      selector:
+        text:
+    filename:
+      name: Filename
+      required: true
+      selector:
+        text:
+
+edit_spool:
+  name: Edit Spool
+  description: Edits filament spool configuration.
+  fields:
+    ip_address:
+      name: IP Address
+      required: true
+      selector:
+        text:
+    tool:
+      name: Tool Index
+      required: true
+      selector:
+        number:
+          min: 0
+          max: 3
+    material:
+      name: Material Type
+      required: true
+      selector:
+        text:
+    color:
+      name: Color Hex
+      required: true
+      selector:
+        text:

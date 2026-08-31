@@ -66,6 +66,16 @@ function App() {
   const [bambuFileTypes, setBambuFileTypes] = useState([]);
   const [targetFilaments, setTargetFilaments] = useState([]);
 
+  // --- AUTO-LOAD SAVED MAPPINGS ON BOOT ---
+  useEffect(() => {
+    const savedMapping = localStorage.getItem('u1_filament_mapping');
+    if (savedMapping) {
+      try {
+        setTargetFilaments(JSON.parse(savedMapping));
+      } catch (e) {}
+    }
+  }, []);
+
   const menuRef = useRef(null);
   useEffect(() => {
     const handleClickOutside = (e) => { if (menuRef.current && !menuRef.current.contains(e.target)) setActiveMenuSlot(null); };
@@ -256,36 +266,26 @@ function App() {
           
           const rawColors = parsed.filament_colour || [];
           const rawTypes = parsed.filament_type || [];
+          const rawNames = parsed.filament_settings_id || [];
           
           if (rawColors.length > 0) {
             const hexColors = rawColors.map(c => typeof c === 'string' ? c.substring(0,7) : '#1A1A1A');
             const types = rawColors.map((_, i) => rawTypes[i] || 'PLA');
             
+            const importedFilaments = hexColors.map((c, i) => {
+              let cleanName = typeof rawNames[i] === 'string' ? rawNames[i].split('@')[0].trim() : `${types[i]} Custom`;
+              cleanName = cleanName.replace(/^\*\s*/, '');
+              return { color: c, type: types[i] || 'PLA', name: cleanName };
+            });
+
             setBambuFileColors(hexColors);
             setBambuFileTypes(types);
-            setTargetFilaments(hexColors.map((c, i) => ({ color: c, type: types[i] || 'PLA' })));
-          } else {
-            setBambuFileColors(['#1A1A1A', '#FF0000', '#FFFFFF', '#FFFF00']);
-            setBambuFileTypes(['PLA', 'PLA', 'PLA', 'PLA']);
-            setTargetFilaments([
-              { color: '#1A1A1A', type: 'PLA' },
-              { color: '#FF0000', type: 'PLA' },
-              { color: '#FFFFFF', type: 'PLA' },
-              { color: '#FFFF00', type: 'PLA' }
-            ]);
+            setTargetFilaments(importedFilaments); 
           }
         }
         setConverterLog("");
       } catch (err) {
         setConverterLog(`Loaded file successfully.`);
-        setBambuFileColors(['#1A1A1A', '#FF0000', '#FFFFFF', '#FFFF00']);
-        setBambuFileTypes(['PLA', 'PLA', 'PLA', 'PLA']);
-        setTargetFilaments([
-          { color: '#1A1A1A', type: 'PLA' },
-          { color: '#FF0000', type: 'PLA' },
-          { color: '#FFFFFF', type: 'PLA' },
-          { color: '#FFFF00', type: 'PLA' }
-        ]);
       }
     }
   };
@@ -300,18 +300,15 @@ function App() {
     
     setConverterLog('Transplanting hardware identity & mapping custom filament overrides...');
 
-    // 7-character RGB Hex strings (#RRGGBB) for Orca Slicer UI
     const u1ColorsHex7 = targetFilaments.map(f => {
       let c = f.color.startsWith('#') ? f.color : '#' + f.color;
       return c.substring(0, 7).toUpperCase();
     });
     const u1Types = targetFilaments.map(f => f.type || 'PLA');
     
-    // Prefix filament preset names with '* ' so Orca marks them as customized overrides!
-    const u1PresetsWithStar = u1Types.map(t => `* Snapmaker ${t}`);
-    const u1PresetsClean = u1Types.map(t => `Snapmaker ${t}`);
+    const u1PresetsWithStar = targetFilaments.map(f => `* Snapmaker ${f.name}`);
+    const u1PresetsClean = targetFilaments.map(f => `Snapmaker ${f.name}`);
 
-    // Read original project_settings.config
     const projFile = loadedZip.file("Metadata/project_settings.config");
     if (!projFile) throw new Error("Invalid 3MF: Missing project_settings.config");
 
@@ -322,7 +319,57 @@ function App() {
       throw new Error("Failed to parse project_settings.config");
     }
 
-    // 1. FLATTEN ALL ARRAY SPEED & PROCESS VALUES TO SCALARS FOR U1 SCHEMA
+    // 1. DYNAMIC BED SIZE DETECTION
+    let origBedW = 256;
+    let origBedH = 256;
+
+    if (proj["printable_area"]) {
+      try {
+        const areaArr = Array.isArray(proj["printable_area"]) ? proj["printable_area"] : [proj["printable_area"]];
+        let maxX = 0, maxY = 0;
+        areaArr.forEach(pt => {
+          const matches = String(pt).match(/([\d\.]+)\s*x\s*([\d\.]+)/i);
+          if (matches) {
+            const px = parseFloat(matches[1]);
+            const py = parseFloat(matches[2]);
+            if (px > maxX) maxX = px;
+            if (py > maxY) maxY = py;
+          }
+        });
+        if (maxX > 50) origBedW = Math.round(maxX);
+        if (maxY > 50) origBedH = Math.round(maxY);
+      } catch (e) {}
+    }
+    // Fallback for A1 mini
+    if (origBedW === 256 && proj["printer_model"] && proj["printer_model"].includes("A1 mini")) {
+      origBedW = 180;
+      origBedH = 180;
+    }
+
+    const newBedW = 270;
+    const newBedH = 270;
+    const origPitchX = origBedW + 10;
+    const origPitchY = origBedH + 10;
+    const newPitchX = newBedW + 10;
+    const newPitchY = newBedH + 10;
+
+    const shiftCoord = (x, y) => {
+      if (isNaN(x) || isNaN(y)) return { newX: x, newY: y };
+      const col = Math.round((x - (origBedW / 2)) / origPitchX);
+      const row = Math.round((y - (origBedH / 2)) / origPitchY);
+      
+      const newCenterX = (newBedW / 2) + (col * newPitchX);
+      const newCenterY = (newBedH / 2) + (row * newPitchY);
+      
+      const oldCenterX = (origBedW / 2) + (col * origPitchX);
+      const oldCenterY = (origBedH / 2) + (row * origPitchY);
+      
+      const newX = x + (newCenterX - oldCenterX);
+      const newY = y + (newCenterY - oldCenterY);
+      return { newX, newY };
+    };
+
+    // 2. FLATTEN ALL ARRAY SPEED & PROCESS VALUES TO SCALARS FOR U1 SCHEMA
     const arrayKeysToFlatten = [
       "initial_layer_speed", "initial_layer_infill_speed", "outer_wall_speed",
       "inner_wall_speed", "sparse_infill_speed", "top_surface_speed",
@@ -342,7 +389,7 @@ function App() {
       }
     }
 
-    // 2. PRINTER & PROCESS IDENTITY OVERRIDES
+    // 3. PRINTER & PROCESS IDENTITY OVERRIDES (Official profile name, no asterisks)
     const u1PrinterName = "Snapmaker U1 (0.4 nozzle)";
     const baseProcessName = "0.20 Standard @Snapmaker U1 (0.4 nozzle)";
 
@@ -352,24 +399,32 @@ function App() {
     proj["default_printer_preset"] = u1PrinterName;
     proj["print_settings_id"] = baseProcessName;
     proj["default_print_profile"] = baseProcessName;
-    proj["process_preset"] = "* " + baseProcessName; // Leading asterisk triggers custom speed overrides
+    proj["process_preset"] = "* " + baseProcessName; 
     proj["base_process"] = baseProcessName;
     proj["print_compatible_printers"] = [u1PrinterName];
     proj["compatible_printers"] = [];
     proj["upward_compatible_machine"] = [];
     proj["default_filament_profile"] = u1PresetsClean;
 
-    // 3. PHYSICAL BOUNDS & KLIPPER HARDWARE SPECIFICATIONS
-    proj["printable_area"] = ["0.5x1", "270.5x1", "270.5x271", "0.5x271"];
-    proj["printable_height"] = "270.05";
+    // 4. APPLY NATIVE U1 BED DIMENSIONS
+    proj["printable_area"] = ["0x0", "270x0", "270x270", "0x270"];
+    proj["printable_height"] = "270";
+    proj["bed_exclude_area"] = ["0x0"];
+
     proj["nozzle_diameter"] = ["0.4", "0.4", "0.4", "0.4"];
     proj["nozzle_type"] = "hardened_steel";
     proj["nozzle_volume"] = "143";
-    proj["bed_exclude_area"] = ["0x0"];
     proj["gcode_flavor"] = "klipper";
     proj["use_relative_e_distances"] = "1";
 
-    // 4. INJECT AUTHENTIC SNAPMAKER U1 KLIPPER MACRO SEQUENCES
+    // --> OVERRIDE PROPRIETARY BAMBU/ORCA WIPE TOWER FEATURES <--
+    proj["wipe_tower_enable"] = "0"; 
+    proj["prime_tower_enable"] = "0"; 
+    proj["wipe_tower_no_sparse_layers"] = "0"; 
+    proj["prime_volume"] = "45"; 
+    proj["prime_tower_brim_width"] = "2"; 
+
+    // 5. INJECT AUTHENTIC SNAPMAKER U1 KLIPPER MACRO SEQUENCES
     proj["machine_start_gcode"] = `;===== date: 20260128 =====================\n\nPRINT_START\nDEFECT_DETECTION_START\nSET_PRINT_STATS_INFO TOTAL_LAYER={total_layer_count} CURRENT_LAYER=0\nTIMELAPSE_START\nM140 S{bed_temperature_initial_layer_single}\nM104 T{initial_extruder} S140\nM204 S10000\n{if chamber_cooling_mode==0}\n; 保温\nSET_PURIFIER_MODE MODE=3 DESIRE_TEMP=45 FAN_SPEED=0.6 DELAY_OFF=600\n{elsif chamber_cooling_mode==2}\n; 强冷\nSET_PURIFIER_MODE MODE=1 DESIRE_TEMP=42 ALARM_TEMP=45 FAN_SPEED=0.6 DELAY_OFF=0\n{else}\n; 弱冷\nSET_PURIFIER_MODE MODE=3 DESIRE_TEMP=0 FAN_SPEED=0.6 DELAY_OFF=600\t\t\n{endif}\nG28 X Y\nDEFECT_DETECT_NOODLE_FIRST\n;===== 床面异物检测 ========\nT{initial_extruder}\nG90\nDEFECT_DETECTION_DETECT_BED\n;===== 取放头检测 =================\nSM_PRINT_CHECK_SWITCH_EXTRUDER\n\n;===== 自动进料 & 挤出流量 & 预挤出 ======================\nSM_PRINT_EXTRUDER_PREHEAT EXTRUDER=1 TEMP=140\nSM_PRINT_AUTO_FEED EXTRUDER=0\nSM_PRINT_FLOW_CALIBRATE EXTRUDER=0\nSM_PRINT_EXTRUDER_PREHEAT EXTRUDER=2 TEMP=140\nSM_PRINT_AUTO_FEED EXTRUDER=1\nSM_PRINT_FLOW_CALIBRATE EXTRUDER=1\nSM_PRINT_EXTRUDER_PREHEAT EXTRUDER=3 TEMP=140\nSM_PRINT_AUTO_FEED EXTRUDER=2\nSM_PRINT_FLOW_CALIBRATE EXTRUDER=2\nSM_PRINT_AUTO_FEED EXTRUDER=3\nSM_PRINT_FLOW_CALIBRATE EXTRUDER=3\nM104 S0 T0 A0\nM104 S0 T1 A0\nM104 S0 T2 A0\nM104 S0 T3 A0\nM104 T{initial_extruder} S{nozzle_temperature[initial_extruder] - 90}\n\n;===== 粗回零 =================\nT{initial_extruder}\nM106 S255\nM106 P2 S0\nMOVE_TO_DISCARD_FILAMENT_POSITION\nM109 T{initial_extruder} S{nozzle_temperature[initial_extruder] - 90}\nROUGHLY_CLEAN_NOZZLE_WITH_DISCARD\nMOVE_TO_XY_IDLE_POSITION_EXTRUDER\nG28 Z I140 J140\n\n;===== 检测钢板 =================\nDETECT_BED_PLATE\n\n;===== 深度清洁喷嘴 =================\nG90\nG0 Z5 F10000\nMOVE_TO_DISCARD_FILAMENT_POSITION\nM109 S{nozzle_temperature[initial_extruder] - 50}\nROUGHLY_CLEAN_NOZZLE\nMOVE_TO_XY_IDLE_POSITION_EXTRUDER\nFINELY_CLEAN_NOZZLE_STAGE_1\nM104 S{nozzle_temperature[initial_extruder] - 90}\nG0 Z5 F10000\nMOVE_TO_DISCARD_FILAMENT_POSITION\nROUGHLY_CLEAN_NOZZLE\nMOVE_TO_XY_IDLE_POSITION_EXTRUDER\nFINELY_CLEAN_NOZZLE_STAGE_2\n\n;===== 精回零 =================\nM106 S255\nM109 S{nozzle_temperature[initial_extruder] - 90}\nM190 S{bed_temperature_initial_layer_single}\nM107 P2\nG90\nG0 Z5 F10000\nWAIT_CHAMBER_TEMP TIMEOUT=180\n{if curr_bed_type==\"High Temp Plate\"}\nG28 Z Z_OFFSET -0.07\n{elsif curr_bed_type==\"Graphic Effect Plate\"}\nG28 Z Z_OFFSET -0.07\n{else}\nG28 Z\n{endif}\n\n;===== 热床调平 =================\n{if curr_bed_type==\"High Temp Plate\"}\nBED_MESH_CALIBRATE PROBE_COUNT=11,11 Z_OFFSET=-0.07\n{elsif curr_bed_type==\"Graphic Effect Plate\"}\nBED_MESH_CALIBRATE PROBE_COUNT=11,11 Z_OFFSET=-0.07\n{else}\nBED_MESH_CALIBRATE PROBE_COUNT=11,11\n{endif}\n\n;===== 画起始线 =================\nG90\nG1 Z1.5\nG0 X85 Y1 Z2 F18000\nM109 S{nozzle_temperature_initial_layer[initial_extruder]}\nG1 Z0.2\nM83\nG1 X185 E15 F360\nG1 Z1.5\n\nG90\nM106 S0`;
 
     proj["machine_end_gcode"] = `{if print_sequence == "by object"}\nG91\nG1 X2 Y2 Z1 F24000\nG90\nG1 Z{max_layer_z+2} F600\n{endif}\nPRINT_END\nTIMELAPSE_STOP`;
@@ -378,42 +433,35 @@ function App() {
     proj["layer_change_gcode"] = ";AFTER_LAYER_CHANGE\n;[layer_z]\nSET_PRINT_STATS_INFO TOTAL_LAYER={total_layer_count} CURRENT_LAYER={layer_num+1}";
     proj["change_filament_gcode"] = `;===== date: 20251213=====================\n; Change Tool[previous_extruder] -> Tool[next_extruder] (layer [layer_num])\n{\nlocal max_speed_toolchange = 350.0;\nlocal wait_for_extruder_temp = true;\nposition[2] = position[2] + 2.0;\nlocal speed_toolchange = max_speed_toolchange;\nif travel_speed < max_speed_toolchange then\n      speed_toolchange = travel_speed;\nendif\n"G91\nG1 Z1.5 F1800\nG90\n";\n"G1 F" + (speed_toolchange * 60) + "\n";\nif wait_for_extruder_temp and not((layer_num < 0) and (next_extruder == initial_tool)) then\n      "\n";\n      "; " + layer_num + "\n";\n      if layer_num == 0 then\n            "M109 S" + first_layer_temperature[next_extruder] + " T" + next_extruder + "\n";\n      else\n            "M109 S" + temperature[next_extruder] + " T" + next_extruder + "\n";\n      endif\nendif\n"M400" + "\n";\n"T" + next_extruder + "\n";\nif filament_type[next_extruder] == "PVA" then\n"SET_VELOCITY_LIMIT ACCEL=3000\n";\nelse\nendif\nif previous_extruder != next_extruder and initial_extruder != next_extruder then\n"SM_PRINT_PREEXTRUDE_FILAMENT INDEX=" + next_extruder + "\n";\nendif\n"G90\n";\n}\n`;
 
-    // 5. SPOOL & CUSTOM FILAMENT OVERRIDE CONFIGURATION
     proj["filament_colour"] = u1ColorsHex7;
     proj["filament_multi_colors"] = u1ColorsHex7;
     proj["extruder_colour"] = u1ColorsHex7;
     proj["filament_type"] = u1Types;
-    
-    // Adding the leading '* ' to filament_preset tells Orca that this filament has customized overrides!
-    proj["filament_preset"] = u1PresetsWithStar;
-    proj["filament_settings_id"] = u1PresetsWithStar;
-    proj["filament_ids"] = u1PresetsWithStar;
+    proj["filament_preset"] = u1PresetsClean;
+    proj["filament_settings_id"] = u1PresetsClean;
+    proj["filament_ids"] = u1PresetsClean;
     proj["filament_vendor"] = new Array(u1Types.length).fill("Snapmaker");
 
-    // Helper to pad/preserve custom filament arrays across all 4 U1 extruders
-    const pad4 = (arr, fallback) => {
-      if (!Array.isArray(arr) || arr.length === 0) return [fallback, fallback, fallback, fallback];
-      const first = arr[0] || fallback;
-      return [
-        arr[0] || first,
-        arr[1] || first,
-        arr[2] || first,
-        arr[3] || first
-      ];
+    const numFils = u1Types.length;
+    const padAll = (arr, fallback) => {
+      if (!Array.isArray(arr)) arr = [];
+      const result = [];
+      for (let i = 0; i < numFils; i++) {
+        result.push(arr[i] !== undefined ? String(arr[i]) : fallback);
+      }
+      return result;
     };
 
-    // Preserve Bambu's custom filament overrides (prime volume = 45mm³, flow ratio, max volumetric speed, temps)
-    proj["filament_flow_ratio"] = pad4(proj["filament_flow_ratio"], "0.98");
-    proj["filament_prime_volume"] = pad4(proj["filament_prime_volume"], "45");
-    proj["filament_max_volumetric_speed"] = pad4(proj["filament_max_volumetric_speed"], "12");
-    proj["nozzle_temperature"] = pad4(proj["nozzle_temperature"], "220");
-    proj["nozzle_temperature_initial_layer"] = pad4(proj["nozzle_temperature_initial_layer"], "220");
-    proj["hot_plate_temp"] = pad4(proj["hot_plate_temp"], "55");
-    proj["hot_plate_temp_initial_layer"] = pad4(proj["hot_plate_temp_initial_layer"], "55");
-    proj["textured_plate_temp"] = pad4(proj["textured_plate_temp"], "55");
-    proj["textured_plate_temp_initial_layer"] = pad4(proj["textured_plate_temp_initial_layer"], "55");
+    proj["filament_flow_ratio"] = padAll(proj["filament_flow_ratio"], "0.98");
+    proj["filament_prime_volume"] = padAll(proj["filament_prime_volume"], "45");
+    proj["filament_max_volumetric_speed"] = padAll(proj["filament_max_volumetric_speed"], "12");
+    proj["nozzle_temperature"] = padAll(proj["nozzle_temperature"], "220");
+    proj["nozzle_temperature_initial_layer"] = padAll(proj["nozzle_temperature_initial_layer"], "220");
+    proj["hot_plate_temp"] = padAll(proj["hot_plate_temp"], "55");
+    proj["hot_plate_temp_initial_layer"] = padAll(proj["hot_plate_temp_initial_layer"], "55");
+    proj["textured_plate_temp"] = padAll(proj["textured_plate_temp"], "55");
+    proj["textured_plate_temp_initial_layer"] = padAll(proj["textured_plate_temp_initial_layer"], "55");
 
-    // 6. FIX OUT-OF-BOUNDS BOUNDARY VALUES
     if (proj["raft_first_layer_expansion"] === "-1" || proj["raft_first_layer_expansion"] === -1) proj["raft_first_layer_expansion"] = "0";
     if (proj["tree_support_wall_count"] === "-1" || proj["tree_support_wall_count"] === -1) proj["tree_support_wall_count"] = "0";
     ['sparse_infill_filament', 'solid_infill_filament', 'wall_filament', 'support_filament', 'support_interface_filament', 'initial_layer_infill_filament'].forEach(k => {
@@ -423,38 +471,91 @@ function App() {
       proj["ensure_vertical_shell_thickness"] = "ensure_all";
     }
 
-    // 7. PURGE EXTRA BAMBU PROFILE CONFIGS IN METADATA/
-    const filesInMetadata = Object.keys(loadedZip.files).filter(p => p.startsWith("Metadata/"));
-    filesInMetadata.forEach(f => {
-      if (!f.includes("project_settings.config") && !f.includes("model_settings.config") && !f.includes("slice_info.config") && !f.includes("plate_")) {
-        loadedZip.remove(f);
-      }
-    });
-
-    // Write updated JSON
     loadedZip.file("Metadata/project_settings.config", JSON.stringify(proj, null, 2));
 
-    // Write proper XML format for slice_info.config
     const sliceInfoXml = `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n  <header>\n    <header_item key="X-BBL-Client-Type" value="slicer"/>\n    <header_item key="X-BBL-Client-Version" value=""/>\n  </header>\n</config>`;
     loadedZip.file("Metadata/slice_info.config", sliceInfoXml);
 
-    // Update plate_1.json
-    const plateFile = loadedZip.file("Metadata/plate_1.json");
-    if (plateFile) {
+    setConverterLog('Re-centering multi-plate grid coordinates...');
+    
+    // FIX 1: UPDATE ORCA SLICER'S INTERNAL PLATE ASSIGNMENT JSON MATRICES
+    const plateFiles = Object.keys(loadedZip.files).filter(name => name.match(/^Metadata\/plate_.*\.json$/));
+    for (const pFile of plateFiles) {
       try {
-        let plateData = JSON.parse(await plateFile.async("text"));
+        let plateData = JSON.parse(await loadedZip.file(pFile).async("text"));
         plateData.filament_colors = u1ColorsHex7;
         plateData.filament_ids = u1PresetsWithStar;
-        loadedZip.file("Metadata/plate_1.json", JSON.stringify(plateData));
+        
+        if (plateData.models && Array.isArray(plateData.models)) {
+            plateData.models.forEach(model => {
+                if (model.instances && Array.isArray(model.instances)) {
+                    model.instances.forEach(inst => {
+                        if (inst.pos && inst.pos.length >= 2) {
+                            let x = parseFloat(inst.pos[0]);
+                            let y = parseFloat(inst.pos[1]);
+                            let { newX, newY } = shiftCoord(x, y);
+                            inst.pos[0] = newX;
+                            inst.pos[1] = newY;
+                        }
+                    });
+                }
+            });
+        }
+        loadedZip.file(pFile, JSON.stringify(plateData));
       } catch (e) {}
     }
 
-    // 8. STRIP BAMBU METADATA FROM 3D MODEL XML
+    // FIX 2: UPDATE ORCA'S ASSEMBLY MATRICES
+    const modelSettingsFile = loadedZip.file("Metadata/model_settings.config");
+    if (modelSettingsFile) {
+        try {
+            let modelSettings = JSON.parse(await modelSettingsFile.async("text"));
+            const shiftMatrix = (obj) => {
+                if (!obj) return;
+                if (typeof obj === 'object') {
+                    for (let key in obj) {
+                        if (key === 'assemble_matrix' && typeof obj[key] === 'string') {
+                            let parts = obj[key].trim().split(/\s+/);
+                            if (parts.length >= 14) {
+                                let x = parseFloat(parts[12]);
+                                let y = parseFloat(parts[13]);
+                                let { newX, newY } = shiftCoord(x, y);
+                                parts[12] = newX.toFixed(5);
+                                parts[13] = newY.toFixed(5);
+                                obj[key] = parts.join(' ');
+                            }
+                        } else {
+                            shiftMatrix(obj[key]);
+                        }
+                    }
+                }
+            };
+            shiftMatrix(modelSettings);
+            loadedZip.file("Metadata/model_settings.config", JSON.stringify(modelSettings, null, 2));
+        } catch (e) {}
+    }
+
+    // FIX 3: UPDATE RAW 3D MESH COORDINATES ONLY (ROOT ITEMS ONLY TO PRESERVE SANDWICH STACKS)
     const modelFile = loadedZip.file("3D/3dmodel.model");
     if (modelFile) {
       let xmlText = await modelFile.async("text");
-      xmlText = xmlText.replace(/<metadata name="BambuStudio:.*?">.*?<\/metadata>/gi, '');
-      xmlText = xmlText.replace(/<metadata name="slicer_.*?">.*?<\/metadata>/gi, '');
+      
+      // ONLY target <item transform=""> which are root objects on the bed
+      xmlText = xmlText.replace(/<item\s+([^>]*?)transform="([^"]+)"([^>]*)>/g, (match, before, transformStr, after) => {
+        const parts = transformStr.trim().split(/\s+/);
+        if (parts.length >= 12) {
+            let x = parseFloat(parts[9]);
+            let y = parseFloat(parts[10]);
+            let { newX, newY } = shiftCoord(x, y);
+            
+            parts[9] = newX.toFixed(5);
+            parts[10] = newY.toFixed(5);
+            
+            return `<item ${before}transform="${parts.join(' ')}"${after}>`;
+        }
+        return match;
+      });
+
       loadedZip.file("3D/3dmodel.model", xmlText);
     }
 
@@ -476,8 +577,8 @@ function App() {
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
       
-      setConverterLog('✅ Saved successfully! Open this file directly in Snapmaker Orca.');
-      setTimeout(() => { setConverterFile(null); setConverterLog(''); setBambuFileColors([]); setTargetFilaments([]); }, 8000);
+      setConverterLog('✅ Saved successfully!');
+      setTimeout(() => { setConverterFile(null); setConverterLog(''); setBambuFileColors([]); setTargetFilaments([]); }, 5000);
     } catch (err) {
       setConverterLog(`❌ Error: ${err.message}`);
     }
@@ -495,6 +596,9 @@ function App() {
         mapArray[0] = parseInt(printConfig.t0Map || 0);
 
         let modifiedGcode = mapArray[0] !== 0 ? text.replace(/\bT0\b/g, `T${mapArray[0]}`) : text;
+        
+        modifiedGcode = modifiedGcode.replace(/M1002 wipe_tower_clear/gi, '; stripped M1002 wipe_tower_clear');
+
         const newBlob = new Blob([modifiedGcode], { type: 'text/plain' });
         
         const formData = new FormData();
@@ -557,10 +661,7 @@ function App() {
 
       <input type="file" accept=".gcode,.bgcode" style={{ display: 'none' }} ref={fileInputRef} onChange={(e) => { 
         if(e.target.files[0]) { 
-          setPendingUploadFile(e.target.files[0]); 
-          setPrintActionType('upload'); 
-          setShowPrintModal(true); 
-          e.target.value = null; 
+          setPendingUploadFile(e.target.files[0]); setPrintActionType('upload'); setShowPrintModal(true); e.target.value = null; 
         } 
       }} />
 
@@ -702,7 +803,7 @@ function App() {
             <div style={{ marginBottom: '15px' }}><label style={{ display: 'block', fontSize: '11px', color: '#888', fontWeight: 'bold', marginBottom: '5px' }}>BRAND / VENDOR</label><input type="text" value={editForm.vendor} onChange={(e) => setEditForm({...editForm, vendor: e.target.value})} style={{ width: '100%', padding: '8px', boxSizing: 'border-box', borderRadius: '4px', border: 'none' }} /></div>
             <div style={{ marginBottom: '15px' }}><label style={{ display: 'block', fontSize: '11px', color: '#888', fontWeight: 'bold', marginBottom: '5px' }}>MATERIAL TYPE</label>
               <select value={editForm.type} onChange={(e) => setEditForm({...editForm, type: e.target.value})} style={{ width: '100%', padding: '8px', backgroundColor: '#fff', color: '#000', border: 'none', borderRadius: '4px' }}>
-                <option value="PLA">PLA</option><option value="PETG">PETG</option><option value="ABS">ABS</option><option value="TPU">TPU</option><option value="ASA">ASA</option><option value="NYLON">NYLON</option>
+                <option value="PLA">PLA</option><option value="PETG">PETG</option><option value="ABS">ABS</option><option value="TPU">TPU</option><option value="ASA">ASA</option><option value="PA-CF">PA-CF</option><option value="PLA-CF">PLA-CF</option><option value="PETG-CF">PETG-CF</option>
               </select>
             </div>
             <div style={{ marginBottom: '15px' }}>
@@ -805,9 +906,19 @@ function App() {
                         
                         <div style={{ display: 'flex', alignItems: 'center', gap: '15px', width: '250px' }}>
                           <div style={{ width: '35px', height: '35px', borderRadius: '50%', backgroundColor: bColor, border: '2px solid #111', boxShadow: 'inset 0 2px 4px rgba(0,0,0,0.5)' }}></div>
-                          <div style={{ display: 'flex', flexDirection: 'column' }}>
-                            <span style={{ fontWeight: 'bold', fontSize: '15px', color: '#fff' }}>Filament {idx + 1}</span>
-                            <span style={{ fontSize: '12px', color: '#888' }}>Original: {bambuFileTypes[idx] || 'PLA'}</span>
+                          <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                            <input 
+                              type="text" 
+                              value={targetFilaments[idx]?.name || `Filament ${idx+1}`}
+                              onChange={(e) => {
+                                const newT = [...targetFilaments];
+                                newT[idx].name = e.target.value;
+                                setTargetFilaments(newT);
+                                localStorage.setItem('u1_filament_mapping', JSON.stringify(newT));
+                              }}
+                              style={{ padding: '5px', backgroundColor: '#111', color: '#fff', border: '1px solid #444', borderRadius: '4px', fontSize: '12px' }}
+                            />
+                            <span style={{ fontSize: '10px', color: '#888' }}>Original: {bambuFileTypes[idx] || 'PLA'}</span>
                           </div>
                         </div>
                         
@@ -821,6 +932,7 @@ function App() {
                               const newT = [...targetFilaments];
                               newT[idx].color = e.target.value;
                               setTargetFilaments(newT);
+                              localStorage.setItem('u1_filament_mapping', JSON.stringify(newT));
                             }}
                             style={{ width: '50px', height: '35px', border: '1px solid #111', borderRadius: '4px', cursor: 'pointer', padding: 0, backgroundColor: 'transparent' }}
                           />
@@ -830,6 +942,7 @@ function App() {
                               const newT = [...targetFilaments];
                               newT[idx].type = e.target.value;
                               setTargetFilaments(newT);
+                              localStorage.setItem('u1_filament_mapping', JSON.stringify(newT));
                             }}
                             style={{ padding: '8px 12px', backgroundColor: '#1a1d24', color: 'white', border: '1px solid #444', borderRadius: '4px', fontSize: '14px', width: '100px', cursor: 'pointer' }}
                           >

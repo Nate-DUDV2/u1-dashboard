@@ -296,7 +296,6 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
     const speedRaw = this._liveData?.gcode_move?.speed_factor;
     const speed = isPreview ? '100' : (speedRaw !== undefined ? (speedRaw * 100).toFixed(0) : (this._getState('print_speed') === '—' ? '0' : this._getState('print_speed')));
 
-    // --- FILENAME FIX ---
     let rawFile = this._liveData?.print_stats?.filename;
     if (!rawFile) {
       const fEnt = this._getDerivedEntity('filename');
@@ -304,10 +303,9 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
     }
     let currentFileStr = isPreview ? 'Awesome_Vase_Print.gcode' : 'Idle';
     if (!isPreview && rawFile && rawFile !== '—' && rawFile !== 'unknown') {
-      currentFileStr = String(rawFile).split('/').pop(); // Removes folder paths
+      currentFileStr = String(rawFile).split('/').pop();
     }
 
-    // --- ETA CALCULATION FIX ---
     let timeLeftStr = "";
     if ((isPrinting || isPaused) && progRaw > 0 && progRaw < 1) {
       const dur = this._liveData?.print_stats?.print_duration || 0;
@@ -334,7 +332,6 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
       }
     }
 
-    // Direct WebRTC feed for USB camera (Safari & Mobile compatible)
     const usbWebRtcUrl = 'http://' + printerIp + '/webcam2/webrtc';
 
     return html`
@@ -359,7 +356,6 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
                                style="width: 100%; height: 100%; object-fit: contain; position: relative; z-index: 2; opacity: ${this._camLoading ? '0' : '1'}; transition: opacity 0.3s ease;" />
                         `
                       : html`
-                          <!-- WebRTC iframe for USB camera -->
                           <iframe src="${usbWebRtcUrl}" 
                                   scrolling="no"
                                   style="width: 100%; height: 100%; border: none; overflow: hidden;"
@@ -1147,17 +1143,25 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
 
           const rawColors = parsed.filament_colour || [];
           const rawTypes = parsed.filament_type || [];
+          const rawNames = parsed.filament_settings_id || [];
 
           if (rawColors.length > 0) {
             const hexColors = rawColors.map(c => typeof c === 'string' ? c.substring(0,7) : '#1A1A1A');
             const types = rawColors.map((_, i) => rawTypes[i] || 'PLA');
+            
+            const importedFilaments = hexColors.map((c, i) => {
+              let cleanName = typeof rawNames[i] === 'string' ? rawNames[i].split('@')[0].trim() : `${types[i]} Custom`;
+              cleanName = cleanName.replace(/^\*\s*/, '');
+              return { color: c, type: types[i] || 'PLA', name: cleanName };
+            });
+
             this._bambuFileColors = hexColors;
             this._bambuFileTypes = types;
-            this._targetFilaments = hexColors.map((c, i) => ({ color: c, type: types[i] || 'PLA' }));
+            this._targetFilaments = importedFilaments;
           } else {
             this._bambuFileColors = ['#1A1A1A', '#FF0000', '#FFFFFF', '#FFFF00'];
             this._bambuFileTypes = ['PLA', 'PLA', 'PLA', 'PLA'];
-            this._targetFilaments = [{ color: '#1A1A1A', type: 'PLA' }, { color: '#FF0000', type: 'PLA' }, { color: '#FFFFFF', type: 'PLA' }, { color: '#FFFF00', type: 'PLA' }];
+            this._targetFilaments = [{ color: '#1A1A1A', type: 'PLA', name: 'Filament 1' }, { color: '#FF0000', type: 'PLA', name: 'Filament 2' }, { color: '#FFFFFF', type: 'PLA', name: 'Filament 3' }, { color: '#FFFF00', type: 'PLA', name: 'Filament 4' }];
           }
         }
         this._converterLog = "";
@@ -1165,7 +1169,7 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
         this._converterLog = "Loaded file successfully (fallback).";
         this._bambuFileColors = ['#1A1A1A', '#FF0000', '#FFFFFF', '#FFFF00'];
         this._bambuFileTypes = ['PLA', 'PLA', 'PLA', 'PLA'];
-        this._targetFilaments = [{ color: '#1A1A1A', type: 'PLA' }, { color: '#FF0000', type: 'PLA' }, { color: '#FFFFFF', type: 'PLA' }, { color: '#FFFF00', type: 'PLA' }];
+        this._targetFilaments = [{ color: '#1A1A1A', type: 'PLA', name: 'Filament 1' }, { color: '#FF0000', type: 'PLA', name: 'Filament 2' }, { color: '#FFFFFF', type: 'PLA', name: 'Filament 3' }, { color: '#FFFF00', type: 'PLA', name: 'Filament 4' }];
       }
       this.requestUpdate();
     }
@@ -1179,7 +1183,7 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
     const zip = new window.JSZip();
     const loadedZip = await zip.loadAsync(this._converterFile);
 
-    this._converterLog = 'Transplanting hardware identity & mapping custom filament overrides...';
+    this._converterLog = 'Transplanting hardware identity & mapping standard filament profiles...';
     this.requestUpdate();
 
     const u1ColorsHex7 = this._targetFilaments.map(f => {
@@ -1187,8 +1191,8 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
       return c.substring(0, 7).toUpperCase();
     });
     const u1Types = this._targetFilaments.map(f => f.type || 'PLA');
-    const u1PresetsWithStar = u1Types.map(t => "* Snapmaker " + t);
-    const u1PresetsClean = u1Types.map(t => "Snapmaker " + t);
+    const u1PresetsWithStar = this._targetFilaments.map(f => `* Snapmaker ${f.name}`);
+    const u1PresetsClean = this._targetFilaments.map(f => `Snapmaker ${f.name}`);
 
     const projFile = loadedZip.file("Metadata/project_settings.config");
     if (!projFile) throw new Error("Invalid 3MF: Missing project_settings.config");
@@ -1199,6 +1203,57 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
     } catch (e) {
       throw new Error("Failed to parse project_settings.config");
     }
+
+    // 1. DYNAMIC BED SIZE DETECTION
+    let origBedW = 256;
+    let origBedH = 256;
+
+    if (proj["printable_area"]) {
+      try {
+        const areaArr = Array.isArray(proj["printable_area"]) ? proj["printable_area"] : [proj["printable_area"]];
+        let maxX = 0, maxY = 0;
+        areaArr.forEach(pt => {
+          const matches = String(pt).match(/([\d\.]+)\s*x\s*([\d\.]+)/i);
+          if (matches) {
+            const px = parseFloat(matches[1]);
+            const py = parseFloat(matches[2]);
+            if (px > maxX) maxX = px;
+            if (py > maxY) maxY = py;
+          }
+        });
+        if (maxX > 50) origBedW = Math.round(maxX);
+        if (maxY > 50) origBedH = Math.round(maxY);
+      } catch (e) {}
+    }
+    
+    // Fallback detection for A1 mini
+    if (origBedW === 256 && proj["printer_model"] && proj["printer_model"].includes("A1 mini")) {
+      origBedW = 180;
+      origBedH = 180;
+    }
+
+    const newBedW = 270;
+    const newBedH = 270;
+    const origPitchX = origBedW + 10;
+    const origPitchY = origBedH + 10;
+    const newPitchX = newBedW + 10;
+    const newPitchY = newBedH + 10;
+
+    const shiftCoord = (x, y) => {
+      if (isNaN(x) || isNaN(y)) return { newX: x, newY: y };
+      const col = Math.round((x - (origBedW / 2)) / origPitchX);
+      const row = Math.round((y - (origBedH / 2)) / origPitchY);
+      
+      const newCenterX = (newBedW / 2) + (col * newPitchX);
+      const newCenterY = (newBedH / 2) + (row * newPitchY);
+      
+      const oldCenterX = (origBedW / 2) + (col * origPitchX);
+      const oldCenterY = (origBedH / 2) + (row * origPitchY);
+      
+      const newX = x + (newCenterX - oldCenterX);
+      const newY = y + (newCenterY - oldCenterY);
+      return { newX, newY };
+    };
 
     const arrayKeysToFlatten = [
       "initial_layer_speed", "initial_layer_infill_speed", "outer_wall_speed",
@@ -1233,14 +1288,20 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
     proj["upward_compatible_machine"] = [];
     proj["default_filament_profile"] = u1PresetsClean;
 
-    proj["printable_area"] = ["0.5x1", "270.5x1", "270.5x271", "0.5x271"];
-    proj["printable_height"] = "270.05";
+    proj["printable_area"] = ["0x0", "270x0", "270x270", "0x270"];
+    proj["printable_height"] = "270";
     proj["nozzle_diameter"] = ["0.4", "0.4", "0.4", "0.4"];
     proj["nozzle_type"] = "hardened_steel";
     proj["nozzle_volume"] = "143";
     proj["bed_exclude_area"] = ["0x0"];
     proj["gcode_flavor"] = "klipper";
     proj["use_relative_e_distances"] = "1";
+
+    proj["wipe_tower_enable"] = "0"; 
+    proj["prime_tower_enable"] = "0"; 
+    proj["wipe_tower_no_sparse_layers"] = "0"; 
+    proj["prime_volume"] = "45"; 
+    proj["prime_tower_brim_width"] = "2"; 
 
     proj["machine_start_gcode"] = [
       ";===== date: 20260128 =====================", "", "PRINT_START", "DEFECT_DETECTION_START", "SET_PRINT_STATS_INFO TOTAL_LAYER={total_layer_count} CURRENT_LAYER=0",
@@ -1284,31 +1345,35 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
       "\"G90\\n\";", "}"
     ].join("\n");
 
-    proj["filament_colour"] = u1ColorsHex7;
-    proj["filament_multi_colors"] = u1ColorsHex7;
-    proj["extruder_colour"] = u1ColorsHex7;
-    proj["filament_type"] = u1Types;
-    
-    proj["filament_preset"] = u1PresetsWithStar;
-    proj["filament_settings_id"] = u1PresetsWithStar;
-    proj["filament_ids"] = u1PresetsWithStar;
-    proj["filament_vendor"] = new Array(u1Types.length).fill("Snapmaker");
-
-    const pad4 = (arr, fallback) => {
-      if (!Array.isArray(arr) || arr.length === 0) return [fallback, fallback, fallback, fallback];
-      const first = arr[0] || fallback;
-      return [ arr[0] || first, arr[1] || first, arr[2] || first, arr[3] || first ];
+    const numFils = u1Types.length;
+    const padAll = (arr, fallback) => {
+      if (!Array.isArray(arr)) arr = [];
+      const result = [];
+      for (let i = 0; i < numFils; i++) {
+        result.push(arr[i] !== undefined ? String(arr[i]) : fallback);
+      }
+      return result;
     };
 
-    proj["filament_flow_ratio"] = pad4(proj["filament_flow_ratio"], "0.98");
-    proj["filament_prime_volume"] = pad4(proj["filament_prime_volume"], "45");
-    proj["filament_max_volumetric_speed"] = pad4(proj["filament_max_volumetric_speed"], "12");
-    proj["nozzle_temperature"] = pad4(proj["nozzle_temperature"], "220");
-    proj["nozzle_temperature_initial_layer"] = pad4(proj["nozzle_temperature_initial_layer"], "220");
-    proj["hot_plate_temp"] = pad4(proj["hot_plate_temp"], "55");
-    proj["hot_plate_temp_initial_layer"] = pad4(proj["hot_plate_temp_initial_layer"], "55");
-    proj["textured_plate_temp"] = pad4(proj["textured_plate_temp"], "55");
-    proj["textured_plate_temp_initial_layer"] = pad4(proj["textured_plate_temp_initial_layer"], "55");
+    proj["filament_colour"] = padAll(proj["filament_colour"], u1ColorsHex7[0]);
+    proj["filament_multi_colors"] = padAll(proj["filament_multi_colors"], u1ColorsHex7[0]);
+    proj["extruder_colour"] = padAll(proj["extruder_colour"], u1ColorsHex7[0]);
+    proj["filament_type"] = padAll(proj["filament_type"], "PLA");
+    
+    proj["filament_preset"] = u1PresetsClean;
+    proj["filament_settings_id"] = u1PresetsClean;
+    proj["filament_ids"] = u1PresetsClean;
+    proj["filament_vendor"] = new Array(numFils).fill("Snapmaker");
+
+    proj["filament_flow_ratio"] = padAll(proj["filament_flow_ratio"], "0.98");
+    proj["filament_prime_volume"] = padAll(proj["filament_prime_volume"], "45");
+    proj["filament_max_volumetric_speed"] = padAll(proj["filament_max_volumetric_speed"], "12");
+    proj["nozzle_temperature"] = padAll(proj["nozzle_temperature"], "220");
+    proj["nozzle_temperature_initial_layer"] = padAll(proj["nozzle_temperature_initial_layer"], "220");
+    proj["hot_plate_temp"] = padAll(proj["hot_plate_temp"], "55");
+    proj["hot_plate_temp_initial_layer"] = padAll(proj["hot_plate_temp_initial_layer"], "55");
+    proj["textured_plate_temp"] = padAll(proj["textured_plate_temp"], "55");
+    proj["textured_plate_temp_initial_layer"] = padAll(proj["textured_plate_temp_initial_layer"], "55");
 
     if (proj["raft_first_layer_expansion"] === "-1" || proj["raft_first_layer_expansion"] === -1) proj["raft_first_layer_expansion"] = "0";
     if (proj["tree_support_wall_count"] === "-1" || proj["tree_support_wall_count"] === -1) proj["tree_support_wall_count"] = "0";
@@ -1319,33 +1384,93 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
       proj["ensure_vertical_shell_thickness"] = "ensure_all";
     }
 
-    const filesInMetadata = Object.keys(loadedZip.files).filter(p => p.startsWith("Metadata/"));
-    filesInMetadata.forEach(f => {
-      if (!f.includes("project_settings.config") && !f.includes("model_settings.config") && !f.includes("slice_info.config") && !f.includes("plate_")) {
-        loadedZip.remove(f);
-      }
-    });
-
     loadedZip.file("Metadata/project_settings.config", JSON.stringify(proj, null, 2));
 
     const sliceInfoXml = ["<?xml version=\"1.0\" encoding=\"UTF-8\"?>", "<config>", "  <header>", "    <header_item key=\"X-BBL-Client-Type\" value=\"slicer\"/>", "    <header_item key=\"X-BBL-Client-Version\" value=\"\"/>", "  </header>", "</config>"].join("\n");
     loadedZip.file("Metadata/slice_info.config", sliceInfoXml);
 
-    const plateFile = loadedZip.file("Metadata/plate_1.json");
-    if (plateFile) {
+    this._converterLog = 'Re-centering multi-plate grid coordinates...';
+    this.requestUpdate();
+
+    // 1. UPDATE ORCA SLICER'S INTERNAL PLATE ASSIGNMENT JSON MATRICES
+    const plateFiles = Object.keys(loadedZip.files).filter(name => name.match(/^Metadata\/plate_.*\.json$/));
+    for (const pFile of plateFiles) {
       try {
-        let plateData = JSON.parse(await plateFile.async("text"));
+        let plateData = JSON.parse(await loadedZip.file(pFile).async("text"));
         plateData.filament_colors = u1ColorsHex7;
         plateData.filament_ids = u1PresetsWithStar;
-        loadedZip.file("Metadata/plate_1.json", JSON.stringify(plateData));
+        
+        if (plateData.models && Array.isArray(plateData.models)) {
+            plateData.models.forEach(model => {
+                if (model.instances && Array.isArray(model.instances)) {
+                    model.instances.forEach(inst => {
+                        if (inst.pos && inst.pos.length >= 2) {
+                            let x = parseFloat(inst.pos[0]);
+                            let y = parseFloat(inst.pos[1]);
+                            let { newX, newY } = shiftCoord(x, y);
+                            inst.pos[0] = newX;
+                            inst.pos[1] = newY;
+                        }
+                    });
+                }
+            });
+        }
+        loadedZip.file(pFile, JSON.stringify(plateData));
       } catch (e) {}
     }
 
+    // 2. UPDATE ORCA'S ASSEMBLY MATRICES
+    const modelSettingsFile = loadedZip.file("Metadata/model_settings.config");
+    if (modelSettingsFile) {
+        try {
+            let modelSettings = JSON.parse(await modelSettingsFile.async("text"));
+            const shiftMatrix = (obj) => {
+                if (!obj) return;
+                if (typeof obj === 'object') {
+                    for (let key in obj) {
+                        if (key === 'assemble_matrix' && typeof obj[key] === 'string') {
+                            let parts = obj[key].trim().split(/\s+/);
+                            if (parts.length >= 14) {
+                                let x = parseFloat(parts[12]);
+                                let y = parseFloat(parts[13]);
+                                let { newX, newY } = shiftCoord(x, y);
+                                parts[12] = newX.toFixed(5);
+                                parts[13] = newY.toFixed(5);
+                                obj[key] = parts.join(' ');
+                            }
+                        } else {
+                            shiftMatrix(obj[key]);
+                        }
+                    }
+                }
+            };
+            shiftMatrix(modelSettings);
+            loadedZip.file("Metadata/model_settings.config", JSON.stringify(modelSettings, null, 2));
+        } catch (e) {}
+    }
+
+    // 3. UPDATE RAW 3D MESH COORDINATES (ROOT ITEMS ONLY)
     const modelFile = loadedZip.file("3D/3dmodel.model");
     if (modelFile) {
       let xmlText = await modelFile.async("text");
-      xmlText = xmlText.replace(/<metadata name="BambuStudio:.*?">.*?<\/metadata>/gi, '');
-      xmlText = xmlText.replace(/<metadata name="slicer_.*?">.*?<\/metadata>/gi, '');
+      
+      // RESTORED: Exact regex from the working React app.
+      xmlText = xmlText.replace(/<item\s+([^>]*?)transform="([^"]+)"([^>]*)>/g, (match, before, transformStr, after) => {
+        const parts = transformStr.trim().split(/\s+/);
+        if (parts.length >= 12) {
+            let x = parseFloat(parts[9]);
+            let y = parseFloat(parts[10]);
+            let { newX, newY } = shiftCoord(x, y);
+            
+            parts[9] = newX.toFixed(5);
+            parts[10] = newY.toFixed(5);
+            
+            // Format without backticks to keep VS Code happy
+            return "<item " + before + "transform=\"" + parts.join(" ") + "\"" + after + ">";
+        }
+        return match;
+      });
+
       loadedZip.file("3D/3dmodel.model", xmlText);
     }
 
@@ -1362,7 +1487,6 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
       const new3mfBlob = await this._process3mfFile();
       
       let baseName = this._converterFile.name.replace(/\.3mf$/i, '');
-      // Sanitizer: Only allow letters, numbers, dots, and hyphens. Turn spaces, +, etc into _
       baseName = baseName.replace(/[^a-zA-Z0-9.-]/g, '_'); 
       const targetFilename = baseName + '_U1.3mf';
       
@@ -1420,8 +1544,16 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
                 <div style="display: flex; align-items: center; gap: 12px; min-width: 120px;">
                   <div class="color-box" style="background-color: ${bColor};"></div>
                   <div style="display: flex; flex-direction: column;">
-                    <span style="font-weight: bold; font-size: 14px; color: var(--primary-text-color);">Filament ${idx + 1}</span>
-                    <span style="font-size: 11px; color: var(--secondary-text-color);">Original: ${this._bambuFileTypes[idx] || 'PLA'}</span>
+                    <input 
+                      type="text" 
+                      .value=${this._targetFilaments[idx]?.name || `Filament ${idx+1}`}
+                      @input=${(e) => {
+                        this._targetFilaments[idx].name = e.target.value;
+                        this.requestUpdate();
+                      }}
+                      style="padding: 4px; background: transparent; color: var(--primary-text-color); border: 1px solid var(--divider-color); border-radius: 4px; font-size: 13px; font-weight: bold; outline: none; width: 100px;"
+                    />
+                    <span style="font-size: 11px; color: var(--secondary-text-color); margin-top:2px;">Original: ${this._bambuFileTypes[idx] || 'PLA'}</span>
                   </div>
                 </div>
                 
@@ -1474,7 +1606,6 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
   }
 }
 
-// THIS IS THE LINE YOU MISSED:
 if (!customElements.get("snapmaker-converter-card")) {
   customElements.define("snapmaker-converter-card", SnapmakerConverterCard);
 }
