@@ -1,9 +1,16 @@
 {
   "domain": "snapmaker_u1",
   "name": "Snapmaker U1 by Nate's Print Shop",
-  "codeowners": ["@NatesPrintShop"],
-  "dependencies": [],
+  "codeowners": [
+    "@NatesPrintShop"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http"
+  ],
+  "documentation": "https://github.com/Nate-DUDV2/u1-dashboard",
+  "integration_type": "device",
   "iot_class": "local_polling",
-  "version": "1.0.0",
-  "config_flow": true
+  "issue_tracker": "https://github.com/Nate-DUDV2/u1-dashboard/issues",
+  "version": "1.1.0"
 }

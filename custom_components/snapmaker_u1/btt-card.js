@@ -111,6 +111,8 @@ class SnapmakerBaseCard extends LitElement {
       const data = await this.hass.callApi('GET', `snapmaker_u1/query?ip=${ip}`);
       if (data && data.result && data.result.status) {
         this._liveData = data.result.status;
+        this._extendedFirmware = data.extended_firmware;
+        if (this._extendedFirmware === false && this._activeTab === 'fwconfig') this._activeTab = 'move';
       }
     } catch(e) {}
   }
@@ -749,7 +751,7 @@ class SnapmakerControlCard extends SnapmakerBaseCard {
           <button class="tab ${this._activeTab === 'extrude' ? 'active' : ''}" @click=${() => this._activeTab = 'extrude'}>Extrude</button>
           <button class="tab ${this._activeTab === 'fluidd' ? 'active' : ''}" @click=${() => { this._activeTab = 'fluidd'; this._iframeLoading = true; }}>Fluidd</button>
           <button class="tab ${this._activeTab === 'terminal' ? 'active' : ''}" @click=${() => { this._activeTab = 'terminal'; if(!isPreview) this._fetchTerminal(); }}>Terminal</button>
-          <button class="tab ${this._activeTab === 'fwconfig' ? 'active' : ''}" @click=${() => { this._activeTab = 'fwconfig'; this._iframeLoading = true; }}>FW Config</button>
+          ${this._extendedFirmware === false ? '' : html`<button class="tab ${this._activeTab === 'fwconfig' ? 'active' : ''}" @click=${() => { this._activeTab = 'fwconfig'; this._iframeLoading = true; }}>FW Config</button>`}
         </div>
 
         ${this._activeTab === 'move' ? html`

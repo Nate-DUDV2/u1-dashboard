@@ -1,4 +1,4 @@
-const { app, BrowserWindow } = require('electron');
+const { app, BrowserWindow, session } = require('electron');
 const path = require('path');
 
 function createWindow() {
@@ -24,6 +24,13 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  // The printer refuses websockets from an app page (Origin: file://). The stock camera needs one, so leave the origin out.
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ['ws://*/websocket*'] }, (details, callback) => {
+    const requestHeaders = { ...details.requestHeaders };
+    delete requestHeaders.Origin;
+    callback({ requestHeaders });
+  });
+
   createWindow();
 
   app.on('activate', () => {

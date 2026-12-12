@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import JSZip from 'jszip'; 
 import './App.css';
+import PrinterCamera from './PrinterCamera.jsx';
+import { detectExtended, saveSpool, startPrint } from './firmware.js';
 
 function App() {
   // --- CORE STATES ---
@@ -8,6 +10,7 @@ function App() {
   const [savedPrinters, setSavedPrinters] = useState([]);
   const [isConnected, setIsConnected] = useState(false);
   const [isDropdownOpen, setIsDropdownOpen] = useState(false);
+  const [isExtended, setIsExtended] = useState(null); // true = Extended Firmware, false = stock, null = not known yet
 
   // --- LIVE PRINTER DATA STATES ---
   const [bedTemp, setBedTemp] = useState({ current: 0, target: 0 });
@@ -139,7 +142,7 @@ function App() {
           if (config && config.filament_color_rgba && config.filament_type) {
             setSpools([0,1,2,3].map(i => {
               const rawColor = String(config.filament_color_rgba[i] || 'FFFFFF');
-              return { vendor: config.filament_vendor?.[i] || 'Snapmaker', type: String(config.filament_type[i] || '---'), color: rawColor.length >= 6 ? rawColor.substring(0, 6) : 'FFFFFF' };
+              return { vendor: config.filament_vendor?.[i] || 'Snapmaker', subType: config.filament_sub_type?.[i] || 'NONE', type: String(config.filament_type[i] || '---'), color: rawColor.length >= 6 ? rawColor.substring(0, 6) : 'FFFFFF' };
             }));
           }
 
@@ -151,6 +154,22 @@ function App() {
 
     if (isConnected && printerIp) { fetchPrinterData(); fetchFiles(); pollTimer = setInterval(fetchPrinterData, 2000); }
     return () => clearInterval(pollTimer);
+  }, [isConnected, printerIp]);
+
+  useEffect(() => {
+    setIsExtended(null);
+    if (!isConnected || !printerIp) return undefined;
+    let stopped = false, retry;
+    const check = async () => {
+      const result = await detectExtended(printerIp);
+      if (stopped) return;
+      if (result === null) { retry = setTimeout(check, 5000); return; }
+      setIsExtended(result);
+      // The USB camera and Firmware Config page are only in Extended Firmware.
+      if (!result) { setCameraType('case'); setCpTab(tab => tab === 'Firmware Config' ? 'Control' : tab); }
+    };
+    check();
+    return () => { stopped = true; clearTimeout(retry); };
   }, [isConnected, printerIp]);
 
   useEffect(() => {
@@ -204,7 +223,8 @@ function App() {
         const data = await res.json();
         const thumbs = data.result?.thumbnails;
         if (thumbs && thumbs.length > 0) {
-          const path = thumbs[thumbs.length - 1].relative_path.split('/').map(encodeURIComponent).join('/');
+          const folder = filename.slice(0, filename.lastIndexOf('/') + 1); // the path is relative to the print file
+          const path = (folder + thumbs[thumbs.length - 1].relative_path).split('/').map(encodeURIComponent).join('/');
           setThumbnailUrl(`http://${printerIp}:7125/server/files/gcodes/${path}`);
         } else setThumbnailUrl('');
       } catch (err) {}
@@ -224,17 +244,17 @@ function App() {
     const pickMacro = index === 0 ? "pick_extruder" : `pick_extruder${index}`;
     const toolName = index === 0 ? "extruder" : `extruder${index}`;
     if (action === 'load') { sendGcode(`${pickMacro}\nACTIVATE_EXTRUDER EXTRUDER=${toolName}\nAUTO_FEEDING EXTRUDER=${index} LOAD=1`); } 
-    else if (action === 'unload') { sendGcode(`${pickMacro}\nACTIVATE_EXTRUDER EXTRUDER=${toolName}\nINNER_FILAMENT_UNLOAD`); } 
-    else if (action === 'edit') { setEditForm({ index: index, vendor: spools[index].vendor, type: spools[index].type, colorHex: spools[index].color }); setShowEditModal(true); }
+    else if (action === 'unload') { sendGcode(`${pickMacro}\nACTIVATE_EXTRUDER EXTRUDER=${toolName}\nAUTO_FEEDING EXTRUDER=${index} UNLOAD=1 STAGE=prepare\nAUTO_FEEDING EXTRUDER=${index} UNLOAD=1 STAGE=doing`); } 
+    else if (action === 'edit') { setEditForm({ index: index, vendor: spools[index].vendor, type: spools[index].type, subType: spools[index].subType, oldType: spools[index].type, colorHex: spools[index].color }); setShowEditModal(true); }
   };
 
   const handleSaveSpool = async () => {
-    const rawDecimal = parseInt(editForm.colorHex.replace('#', ''), 16) || 16777215;
-    const payload = { channel: editForm.index, info: { VENDOR: editForm.vendor, MAIN_TYPE: editForm.type, RGB_1: rawDecimal, ALPHA: 255 } };
     try {
-      const res = await fetch(`http://${printerIp}:7125/printer/filament_detect/set`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
-      if (res.ok) setShowEditModal(false); else alert("Firmware rejected the save.");
-    } catch (err) {}
+      // Keep the subtype (such as 90A or Silk) unless another material was chosen
+      const subType = editForm.type === editForm.oldType ? editForm.subType : 'NONE';
+      const problem = await saveSpool(printerIp, { ...editForm, subType });
+      if (problem) alert(`The spool was not saved: ${problem}`); else setShowEditModal(false);
+    } catch (err) { alert(`The spool was not saved: ${err.message}`); }
   };
 
   const handleLaunchStoredClick = () => {
@@ -591,49 +611,31 @@ function App() {
     try {
       if (printActionType === 'upload' && pendingUploadFile) {
         alert("Preparing File... Uploading to storage.");
-        const text = await pendingUploadFile.text();
-        const mapArray = new Array(32).fill(0);
-        mapArray[0] = parseInt(printConfig.t0Map || 0);
+        // Binary G-code would be damaged by editing it as text
+        const isText = !/\.bgcode$/i.test(pendingUploadFile.name);
+        const newBlob = isText
+          ? new Blob([(await pendingUploadFile.text()).replace(/M1002 wipe_tower_clear/gi, '; stripped M1002 wipe_tower_clear')], { type: 'text/plain' })
+          : pendingUploadFile;
 
-        let modifiedGcode = mapArray[0] !== 0 ? text.replace(/\bT0\b/g, `T${mapArray[0]}`) : text;
-        
-        modifiedGcode = modifiedGcode.replace(/M1002 wipe_tower_clear/gi, '; stripped M1002 wipe_tower_clear');
-
-        const newBlob = new Blob([modifiedGcode], { type: 'text/plain' });
-        
         const formData = new FormData();
         formData.append("file", newBlob, pendingUploadFile.name);
         formData.append("print", "false");
-        await fetch(`http://${printerIp}:7125/server/files/upload`, { method: 'POST', body: formData });
-        
+        const uploaded = await fetch(`http://${printerIp}:7125/server/files/upload`, { method: 'POST', body: formData });
+        if (!uploaded.ok) throw new Error(`The printer did not accept the file (${uploaded.status}).`);
+
         targetFilename = pendingUploadFile.name;
         fetchFiles();
-      } else { 
-        targetFilename = selectedFile; 
+      } else {
+        targetFilename = selectedFile;
       }
 
-      const mapArray = new Array(32).fill(0);
-      mapArray[0] = parseInt(printConfig.t0Map || 0);
-      if (printConfig.isMultiColor) { 
-        mapArray[1] = parseInt(printConfig.t1Map || 1); 
-        mapArray[2] = parseInt(printConfig.t2Map || 2); 
-        mapArray[3] = parseInt(printConfig.t3Map || 3); 
-      } else { 
-        mapArray[1] = 1; mapArray[2] = 2; mapArray[3] = 3; 
-      }
+      const toolMap = [printConfig.t0Map, 1, 2, 3];
+      if (printConfig.isMultiColor) toolMap.splice(1, 3, printConfig.t1Map, printConfig.t2Map, printConfig.t3Map);
 
-      await sendGcode(`SET_GCODE_VARIABLE MACRO=print_task_config VARIABLE=auto_bed_leveling VALUE=${printConfig.bedLeveling ? "True" : "False"}`);
-      await sendGcode(`SET_GCODE_VARIABLE MACRO=print_task_config VARIABLE=time_lapse_camera VALUE=${printConfig.timelapse ? "True" : "False"}`);
-      await sendGcode(`SET_GCODE_VARIABLE MACRO=print_task_config VARIABLE=extruder_map_table VALUE="[${mapArray.join(',')}]"`);
+      await startPrint(printerIp, targetFilename, {
+        bedLeveling: printConfig.bedLeveling, timelapse: printConfig.timelapse, toolMap: toolMap.map(Number),
+      });
 
-      const snapConfig = { auto_bed_leveling: printConfig.bedLeveling, time_lapse_camera: printConfig.timelapse, flow_calibrate: false, extruder_map_table: mapArray, extruders_used: [true, true, true, true] };
-      const configForm = new FormData();
-      configForm.append("file", new Blob([JSON.stringify(snapConfig)], { type: 'application/json' }), "print_task.json");
-      configForm.append("root", "config");
-      await fetch(`http://${printerIp}:7125/server/files/upload`, { method: 'POST', body: configForm });
-
-      setTimeout(() => { postApi(`/printer/print/start?filename=${encodeURIComponent(targetFilename)}`); }, 500);
-      
     } catch (err) { 
       alert(`Error: ${err.message}`); 
     }
@@ -650,8 +652,9 @@ function App() {
           style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(0,0,0,0.95)', zIndex: 9999, display: 'flex', justifyContent: 'center', alignItems: 'center', cursor: 'zoom-out' }}
           onClick={() => setIsFullscreenCamera(false)}
         >
-          <img 
-            src={cameraType === 'case' ? `http://${printerIp}/webcam/stream.mjpg` : `http://${printerIp}/webcam2/stream.mjpg`} 
+          <PrinterCamera
+            ip={printerIp}
+            type={cameraType}
             style={{ maxWidth: '95%', maxHeight: '95%', objectFit: 'contain', border: '2px solid #333', borderRadius: '8px' }}
             alt="Fullscreen Camera"
           />
@@ -709,10 +712,10 @@ function App() {
         <div style={{ flex: 1, backgroundColor: '#161B22', borderRadius: '8px', border: '1px solid #333', display: 'flex', justifyContent: 'center', alignItems: 'center', overflow: 'hidden', position: 'relative' }}>
           {isCameraActive ? (
             <div style={{ width: '100%', height: '100%', position: 'relative' }}>
-              <img 
-                src={cameraType === 'case' ? `http://${printerIp}/webcam/stream.mjpg` : `http://${printerIp}/webcam2/stream.mjpg`} 
+              <PrinterCamera
+                ip={printerIp}
+                type={cameraType}
                 style={{ width: '100%', height: '100%', objectFit: 'contain', cursor: 'zoom-in' }} 
-                onError={(e) => { setTimeout(() => { e.target.src = e.target.src.split('?')[0] + `?${Date.now()}`; }, 2000); }}
                 onClick={() => setIsFullscreenCamera(true)}
               />
               <button onClick={() => setIsCameraActive(false)} style={{ position: 'absolute', top: '10px', right: '10px', background: 'rgba(0,0,0,0.7)', border: '1px solid #444', color: 'white', padding: '5px 10px', borderRadius: '4px', cursor: 'pointer' }}>Turn Off Camera</button>
@@ -734,9 +737,9 @@ function App() {
             <label style={{ fontSize: '13px', color: cameraType === 'case' ? '#00E5FF' : '#aaa', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}>
               CASE <input type="radio" name="camType" checked={cameraType === 'case'} onChange={() => setCameraType('case')} style={{ cursor: 'pointer' }}/>
             </label>
-            <label style={{ fontSize: '13px', color: cameraType === 'usb' ? '#00E5FF' : '#aaa', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              USB <input type="radio" name="camType" checked={cameraType === 'usb'} onChange={() => setCameraType('usb')} style={{ cursor: 'pointer' }}/>
-            </label>
+            {isExtended !== false && <label style={{ fontSize: '13px', color: cameraType === 'usb' ? '#00E5FF' : '#aaa', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                USB <input type="radio" name="camType" checked={cameraType === 'usb'} onChange={() => setCameraType('usb')} style={{ cursor: 'pointer' }}/>
+              </label>}
           </div>
         </div>
       </div>
@@ -862,7 +865,7 @@ function App() {
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid #333', paddingBottom: '15px', marginBottom: '20px' }}>
             <h1 style={{ margin: 0, fontSize: '24px' }}>Printer Control Panel</h1>
             <div style={{ display: 'flex', gap: '5px' }}>
-              {['Control', 'Toolheads', 'Movement', 'Terminal', 'History', 'Fluidd', 'Firmware Config', 'Bambu ➔ U1'].map(tab => (
+              {['Control', 'Toolheads', 'Movement', 'Terminal', 'History', 'Fluidd', 'Firmware Config', 'Bambu ➔ U1'].filter(tab => tab !== 'Firmware Config' || isExtended !== false).map(tab => (
                 <button key={tab} onClick={() => setCpTab(tab)} style={{ padding: '10px 20px', backgroundColor: cpTab === tab ? '#2A3B5C' : 'transparent', border: 'none', borderBottom: cpTab === tab ? '2px solid #00E5FF' : '2px solid transparent', color: cpTab === tab ? '#fff' : '#888', fontWeight: 'bold', cursor: 'pointer' }}>
                   {tab}
                 </button>
@@ -1047,8 +1050,8 @@ function App() {
                   <div style={{ backgroundColor: '#161B22', padding: '20px', borderRadius: '8px', border: '1px solid #333' }}>
                     <h3 style={{ marginTop: 0, color: '#888', textAlign: 'center' }}>Extrusion (Tool {selectedTool + 1})</h3>
                     <div style={{ display: 'flex', gap: '10px', marginTop: '30px' }}>
-                      <button onClick={() => sendGcode(`T${selectedTool}\nM83\nG1 E-20 F300\nM82`)} style={{ flex: 1, padding: '15px', backgroundColor: '#333', fontSize: '16px', color: 'white', border: 'none', borderRadius: '4px' }}>⬆ Unload</button>
-                      <button onClick={() => sendGcode(`T${selectedTool}\nM83\nG1 E20 F300\nM82`)} style={{ flex: 1, padding: '15px', backgroundColor: '#333', fontSize: '16px', color: 'white', border: 'none', borderRadius: '4px' }}>⬇ Load</button>
+                      <button onClick={() => sendGcode(`T${selectedTool} A0\nSAVE_GCODE_STATE NAME=_ui_extrude\nM83\nG1 E-20 F300\nRESTORE_GCODE_STATE NAME=_ui_extrude`)} style={{ flex: 1, padding: '15px', backgroundColor: '#333', fontSize: '16px', color: 'white', border: 'none', borderRadius: '4px' }}>⬆ Unload</button>
+                      <button onClick={() => sendGcode(`T${selectedTool} A0\nSAVE_GCODE_STATE NAME=_ui_extrude\nM83\nG1 E20 F300\nRESTORE_GCODE_STATE NAME=_ui_extrude`)} style={{ flex: 1, padding: '15px', backgroundColor: '#333', fontSize: '16px', color: 'white', border: 'none', borderRadius: '4px' }}>⬇ Load</button>
                     </div>
                   </div>
 

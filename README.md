@@ -4,7 +4,9 @@
 A standalone, cross-platform desktop control panel and **Home Assistant Integration** designed specifically for Snapmaker U1 3D Printers. Originally built for **Nates Print Shop**, this suite provides a clean, unified interface to monitor and control multi-color prints without relying on the cloud.
 
 ## ⚠️ IMPORTANT REQUIREMENT
-**This dashboard requires your printer to be running the Extended Firmware.** You can download our pre-compiled `v4.5-NatesPrintShop-Extended.bin` file directly from our [Releases Page](https://github.com/Nate-DUDV2/u1-dashboard/releases), or visit the upstream repository here: 👉 [SnapmakerU1-Extended-Firmware by paxx12](https://github.com/paxx12/SnapmakerU1-Extended-Firmware)
+**This dashboard works with both stock Snapmaker firmware and the Extended Firmware.** It detects which one your printer runs. On stock firmware the case camera updates about twice a second instead of streaming video, and the USB camera and Firmware Config page are not available, because only the Extended Firmware has them.
+
+For the Extended Firmware, you can download our pre-compiled `v4.5-NatesPrintShop-Extended.bin` file directly from our [Releases Page](https://github.com/Nate-DUDV2/u1-dashboard/releases), or visit the upstream repository here: 👉 [SnapmakerU1-Extended-Firmware by paxx12](https://github.com/paxx12/SnapmakerU1-Extended-Firmware)
 
 ---
 

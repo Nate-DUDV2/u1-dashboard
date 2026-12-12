@@ -1,8 +1,9 @@
 from homeassistant.components.sensor import SensorEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.const import EntityCategory
 from .const import DOMAIN, CONF_IP_ADDRESS
+from .entity import u1_device_info
+from .firmware import spool_label
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = hass.data[DOMAIN][entry.entry_id]
@@ -60,15 +61,8 @@ class SnapmakerSensor(CoordinatorEntity, SensorEntity):
             self._attr_entity_category = category
 
     @property
-    def device_info(self) -> DeviceInfo:
-        return DeviceInfo(
-            identifiers={(DOMAIN, self.ip)},
-            name=f"Snapmaker U1 ({self.ip})",
-            manufacturer="Nate's Print Shop",
-            model="U1 Multi-Tool",
-            sw_version=getattr(self.coordinator, "snapmaker_sw_version", "Moonraker API"),
-            serial_number=getattr(self.coordinator, "snapmaker_serial", "Unknown")
-        )
+    def device_info(self):
+        return u1_device_info(self.ip, self.coordinator)
 
     @property
     def native_value(self):
@@ -105,24 +99,21 @@ class SnapmakerSpoolSensor(CoordinatorEntity, SensorEntity):
         self._attr_icon = "mdi:printer-3d-nozzle-outline"
 
     @property
-    def device_info(self) -> DeviceInfo:
-        return DeviceInfo(
-            identifiers={(DOMAIN, self.ip)},
-            name=f"Snapmaker U1 ({self.ip})",
-            manufacturer="Nate's Print Shop"
-        )
+    def device_info(self):
+        return u1_device_info(self.ip, self.coordinator)
 
     @property
     def native_value(self):
-        data = self.coordinator.data.get("print_task_config", {})
+        data = (self.coordinator.data or {}).get("print_task_config") or {}
         types = data.get("filament_type", [])
         if types and len(types) > self.tool_index and types[self.tool_index]:
-            return types[self.tool_index]
+            sub_types = data.get("filament_sub_type") or []
+            return spool_label(types[self.tool_index], sub_types[self.tool_index] if len(sub_types) > self.tool_index else None)
         return "NONE"
 
     @property
     def extra_state_attributes(self):
-        data = self.coordinator.data.get("print_task_config", {})
+        data = (self.coordinator.data or {}).get("print_task_config") or {}
         colors = data.get("filament_color_rgba", [])
         color_hex = "333333"
         
@@ -135,6 +126,8 @@ class SnapmakerSpoolSensor(CoordinatorEntity, SensorEntity):
 
 class SnapmakerFileListSensor(CoordinatorEntity, SensorEntity):
     """Fetches the G-Code file list from the printer."""
+    # Too big for the history database, and no use there
+    _unrecorded_attributes = frozenset({"file_list"})
     _attr_has_entity_name = True
 
     def __init__(self, coordinator, ip):
@@ -146,19 +139,16 @@ class SnapmakerFileListSensor(CoordinatorEntity, SensorEntity):
         self._attr_icon = "mdi:folder-open"
 
     @property
-    def device_info(self) -> DeviceInfo:
-        return DeviceInfo(
-            identifiers={(DOMAIN, self.ip)},
-            name=f"Snapmaker U1 ({self.ip})"
-        )
+    def device_info(self):
+        return u1_device_info(self.ip, self.coordinator)
 
     @property
     def native_value(self):
         # Shows the total count of files
-        files = self.coordinator.data.get("gcode_files", [])
+        files = (self.coordinator.data or {}).get("gcode_files", [])
         return len(files) if isinstance(files, list) else 0
 
     @property
     def extra_state_attributes(self):
         # Hides the massive array of files here so the JS card can read it!
-        return {"file_list": self.coordinator.data.get("gcode_files", [])}
+        return {"file_list": (self.coordinator.data or {}).get("gcode_files", [])}

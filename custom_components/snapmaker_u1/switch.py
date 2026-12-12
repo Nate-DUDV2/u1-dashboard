@@ -1,9 +1,9 @@
-import aiohttp
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
-from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from .const import DOMAIN, CONF_IP_ADDRESS
+from .entity import u1_device_info
+from .firmware import async_gcode
 
 async def async_setup_entry(hass, entry, async_add_entities):
     coordinator = hass.data[DOMAIN][entry.entry_id]
@@ -30,13 +30,13 @@ class SnapmakerFanSwitch(CoordinatorEntity, SwitchEntity):
         self._attr_unique_id = f"snapmaker_{ip_safe}_switch_{obj_key}"
 
     @property
-    def device_info(self) -> DeviceInfo:
-        return DeviceInfo(identifiers={(DOMAIN, self.ip)})
+    def device_info(self):
+        return u1_device_info(self.ip, self.coordinator)
 
     @property
     def is_on(self) -> bool:
         data = self.coordinator.data or {}
-        speed = data.get(self.obj_key, {}).get("speed", 0.0)
+        speed = (data.get(self.obj_key) or {}).get("speed") or 0.0
         return speed > 0
 
     async def async_turn_on(self, **kwargs) -> None:
@@ -46,10 +46,5 @@ class SnapmakerFanSwitch(CoordinatorEntity, SwitchEntity):
         await self._send_gcode("M107")
 
     async def _send_gcode(self, gcode: str) -> None:
-        session = async_get_clientsession(self.hass)
-        url = f"http://{self.ip}:7125/printer/gcode/script?script={gcode.replace(' ', '%20')}"
-        try:
-            await session.post(url)
-            await self.coordinator.async_request_refresh()
-        except Exception:
-            pass
+        await async_gcode(async_get_clientsession(self.hass), self.ip, gcode)
+        await self.coordinator.async_request_refresh()

@@ -111,8 +111,15 @@ class SnapmakerBaseCard extends LitElement {
       const data = await this.hass.callApi('GET', 'snapmaker_u1/query?ip=' + ip);
       if (data && data.result && data.result.status) {
         this._liveData = data.result.status;
+        this._liveFailures = 0;
+        this._extendedFirmware = data.extended_firmware;
+        if (this._extendedFirmware === false && this._activeTab === 'fwconfig') this._activeTab = 'move';
+        return;
       }
     } catch(e) {}
+    // Printer off or restarting: after a few tries stop showing its last values
+    this._liveFailures = (this._liveFailures || 0) + 1;
+    if (this._liveFailures >= 3) this._liveData = {};
   }
 
   _getPrinterName() {
@@ -143,11 +150,11 @@ class SnapmakerBaseCard extends LitElement {
     const ipSafe = this._getIpSafe();
     if (!ipSafe) return null;
     const targetSuffix = suffix.toLowerCase();
-    const entityId = Object.keys(this.hass.states).find(id => id.includes(ipSafe) && id.endsWith('_' + targetSuffix));
+    const entityId = Object.keys(this.hass.states).find(id => id.includes('_' + ipSafe + '_') && id.endsWith('_' + targetSuffix));
     return entityId ? this.hass.states[entityId] : null;
   }
 
-  _getState(suffix) { const e = this._getDerivedEntity(suffix); return e && e.state !== 'unknown' ? e.state : "—"; }
+  _getState(suffix) { const e = this._getDerivedEntity(suffix); return e && e.state !== 'unknown' && e.state !== 'unavailable' ? e.state : "—"; }
   _getAttr(suffix, attr) { const e = this._getDerivedEntity(suffix); return e && e.attributes ? e.attributes[attr] : null; }
   
   _formatSize(bytes) { return (bytes / (1024 * 1024)).toFixed(2) + " MB"; }
@@ -174,7 +181,7 @@ class SnapmakerBaseCard extends LitElement {
   async _sendGcode(gcode) {
     if (!this.hass) return;
     const ipSafe = this._getIpSafe();
-    const termId = Object.keys(this.hass.states).find(id => id.startsWith('text.') && id.includes(ipSafe));
+    const termId = Object.keys(this.hass.states).find(id => id.startsWith('text.') && id.includes('_' + ipSafe + '_'));
     
     let payload = gcode;
     let isMacro = gcode.includes('\n');
@@ -184,8 +191,10 @@ class SnapmakerBaseCard extends LitElement {
     }
 
     if (termId) {
-      this.hass.callService('text', 'set_value', { entity_id: termId, value: payload });
       this._showToast("Command Sent", isMacro ? "Multi-line macro triggered" : gcode);
+      try {
+        await this.hass.callService('text', 'set_value', { entity_id: termId, value: payload });
+      } catch (e) { this._showToast("Command Failed", e.message || "The printer refused it.", true); }
     } else {
       const ip = this._getIpFromEntity();
       try {
@@ -259,16 +268,14 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
 
     if (activeFile && activeFile !== '—' && activeFile !== this._lastFetchedFile) {
       this._lastFetchedFile = activeFile;
-      const ip = this._getIpFromEntity();
+      let url = null;
       try {
-        const res = await fetch('http://' + ip + ':7125/server/files/metadata?filename=' + encodeURIComponent(activeFile));
-        const data = await res.json();
-        const thumbs = data.result?.thumbnails;
-        if (thumbs && thumbs.length > 0) {
-          const path = thumbs[thumbs.length - 1].relative_path;
-          this._thumbnailUrl = 'http://' + ip + ':7125/server/files/gcodes/' + encodeURIComponent(path).replace(/%2F/g, '/');
-        } else this._thumbnailUrl = null;
-      } catch (e) { this._thumbnailUrl = null; }
+        const res = await this.hass.fetchWithAuth('/api/snapmaker_u1/thumbnail?ip=' + this._getIpFromEntity() + '&filename=' + encodeURIComponent(activeFile));
+        if (res.ok) url = URL.createObjectURL(await res.blob());
+      } catch (e) {}
+      if (activeFile !== this._lastFetchedFile) { if (url) URL.revokeObjectURL(url); return; }
+      if (this._thumbnailUrl) URL.revokeObjectURL(this._thumbnailUrl);
+      this._thumbnailUrl = url;
     }
   }
 
@@ -281,8 +288,8 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
     const isPrinting = liveState.toLowerCase() === 'printing';
 
     const info = this._liveData?.print_stats?.info || {};
-    const layer = isPreview ? '42' : (info.current_layer !== undefined ? info.current_layer : (this._getState('current_layer') === '—' ? '0' : this._getState('current_layer')));
-    const tLayers = isPreview ? '150' : (info.total_layer !== undefined ? info.total_layer : (this._getState('total_layers') === '—' ? '0' : this._getState('total_layers')));
+    const layer = isPreview ? '42' : (info.current_layer != null ? info.current_layer : (this._getState('current_layer') === '—' ? '0' : this._getState('current_layer')));
+    const tLayers = isPreview ? '150' : (info.total_layer != null ? info.total_layer : (this._getState('total_layers') === '—' ? '0' : this._getState('total_layers')));
     
     const bedTempRaw = this._liveData?.heater_bed?.temperature;
     const bedTemp = isPreview ? '60.0' : (bedTempRaw !== undefined ? bedTempRaw.toFixed(1) : (this._getState('bed_temp') === '—' ? '0.0' : this._getState('bed_temp')));
@@ -325,7 +332,10 @@ class SnapmakerStatusCard extends SnapmakerBaseCard {
       let nameSlug = this.config?.name?.toLowerCase().replace(/[^a-z0-9]/g, '_') || "";
       const allCams = Object.keys(this.hass.states).filter(id => id.startsWith('camera.'));
       
-      let activeCaseCam = this.config.case_cam || allCams.find(id => id.includes('case') && (id.includes(ipSafe) || id.includes('u1') || (nameSlug && id.includes(nameSlug))));
+      // This printer's own camera first, so a second printer's camera is never picked by mistake
+      const caseCams = allCams.filter(id => id.includes('case'));
+      let activeCaseCam = this.config.case_cam || caseCams.find(id => id.includes('_' + ipSafe + '_'))
+        || caseCams.find(id => nameSlug && id.includes(nameSlug)) || (caseCams.length === 1 ? caseCams[0] : undefined);
 
       if (activeCaseCam && this.hass.states[activeCaseCam]?.attributes?.entity_picture) {
         camCaseUrl = this.hass.states[activeCaseCam].attributes.entity_picture.replace('/api/camera_proxy/', '/api/camera_proxy_stream/');
@@ -480,7 +490,7 @@ class SnapmakerSpoolCard extends SnapmakerBaseCard {
   _runUnloadMacro(ext) {
     const pickMacro = ext === 0 ? "pick_extruder" : 'pick_extruder' + ext;
     const toolName = ext === 0 ? "extruder" : 'extruder' + ext;
-    this._sendGcode(pickMacro + '\nACTIVATE_EXTRUDER EXTRUDER=' + toolName + '\nINNER_FILAMENT_UNLOAD');
+    this._sendGcode(pickMacro + '\nACTIVATE_EXTRUDER EXTRUDER=' + toolName + '\nAUTO_FEEDING EXTRUDER=' + ext + ' UNLOAD=1 STAGE=prepare\nAUTO_FEEDING EXTRUDER=' + ext + ' UNLOAD=1 STAGE=doing');
   }
 
   _handleAddCustomMaterial() {
@@ -501,14 +511,17 @@ class SnapmakerSpoolCard extends SnapmakerBaseCard {
     }
   }
 
-  _saveSpool() {
+  async _saveSpool() {
+    const tool = this._selectedTool;
     const matInput = this.shadowRoot.getElementById('spool_mat_select').value;
     const col = this.shadowRoot.getElementById('spool_col_input').value;
-    this.hass.callService("snapmaker_u1", "edit_spool", {
-      ip_address: this._getIpFromEntity(), tool: this._selectedTool, material: matInput, color: col
-    });
-    this._showToast("Spool Saved", "Saved settings for Tool " + (this._selectedTool + 1));
     this._selectedTool = null;
+    try {
+      await this.hass.callService("snapmaker_u1", "edit_spool", {
+        ip_address: this._getIpFromEntity(), tool: tool, material: matInput, color: col
+      });
+      this._showToast("Spool Saved", "Saved settings for Tool " + (tool + 1));
+    } catch (e) { this._showToast("Spool Not Saved", e.message || "The printer refused it.", true); }
   }
 
   render() {
@@ -559,7 +572,7 @@ class SnapmakerSpoolCard extends SnapmakerBaseCard {
                     <input type="number" id="tool_temp_input" value="200" class="input-box">
                     <button class="btn btn-save" @click=${() => {
                       const t = this.shadowRoot.getElementById('tool_temp_input').value;
-                      this._sendGcode('M104 T' + this._selectedTool + ' S' + t);
+                      this._sendGcode('M104 T' + this._selectedTool + ' A0 S' + t);
                     }}>Heat</button>
                   </div>
                 </div>
@@ -645,13 +658,7 @@ class SnapmakerControlCard extends SnapmakerBaseCard {
     if (this._activeTab !== 'terminal' || !this.hass || !this.config || !this.config.entity) return;
     const ip = this._getIpFromEntity();
     try {
-      const token = this.hass.auth?.data?.access_token || this.hass.connection?.options?.auth?.accessToken;
-      if (!token) throw new Error("Auth token missing.");
-
-      const res = await fetch('/api/snapmaker_u1/terminal?ip=' + ip, { headers: { "Authorization": "Bearer " + token } });
-      if (!res.ok) throw new Error("Server returned " + res.status);
-      
-      const data = await res.json();
+      const data = await this.hass.callApi('GET', 'snapmaker_u1/terminal?ip=' + ip);
       if (data && data.result && data.result.gcode_store) {
         const logs = data.result.gcode_store.map(item => item.message).filter(msg => msg !== 'ok');
         this._terminalHistory = logs.slice(-75); 
@@ -659,7 +666,7 @@ class SnapmakerControlCard extends SnapmakerBaseCard {
         this._terminalHistory = ["Error: Unable to parse logs.", JSON.stringify(data)];
       }
     } catch(e) {
-      this._terminalHistory = ["❌ FAILED TO FETCH LOGS", "Attempting IP: " + ip, "Error: " + e.message];
+      this._terminalHistory = ["❌ FAILED TO FETCH LOGS", "Attempting IP: " + ip, "Error: " + (e.message || e.error || "no answer")];
     }
     this.requestUpdate();
     setTimeout(() => {
@@ -713,7 +720,7 @@ class SnapmakerControlCard extends SnapmakerBaseCard {
   }
 
   _extrude(distance) {
-    this._sendGcode('T' + this._extrudeTool + '\nM83\nG1 E' + distance + ' F300\nM82');
+    this._sendGcode('T' + this._extrudeTool + ' A0\nSAVE_GCODE_STATE NAME=_ui_extrude\nM83\nG1 E' + distance + ' F300\nRESTORE_GCODE_STATE NAME=_ui_extrude');
   }
 
   _submitTerminal() {
@@ -739,7 +746,7 @@ class SnapmakerControlCard extends SnapmakerBaseCard {
           <button class="tab ${this._activeTab === 'extrude' ? 'active' : ''}" @click=${() => this._activeTab = 'extrude'}>Extrude</button>
           <button class="tab ${this._activeTab === 'fluidd' ? 'active' : ''}" @click=${() => { this._activeTab = 'fluidd'; this._iframeLoading = true; }}>Fluidd</button>
           <button class="tab ${this._activeTab === 'terminal' ? 'active' : ''}" @click=${() => { this._activeTab = 'terminal'; if(!isPreview) this._fetchTerminal(); }}>Terminal</button>
-          <button class="tab ${this._activeTab === 'fwconfig' ? 'active' : ''}" @click=${() => { this._activeTab = 'fwconfig'; this._iframeLoading = true; }}>FW Config</button>
+          ${this._extendedFirmware === false ? '' : html`<button class="tab ${this._activeTab === 'fwconfig' ? 'active' : ''}" @click=${() => { this._activeTab = 'fwconfig'; this._iframeLoading = true; }}>FW Config</button>`}
         </div>
 
         ${this._activeTab === 'move' ? html`
@@ -902,55 +909,55 @@ class SnapmakerStorageCard extends SnapmakerBaseCard {
   _deleteFile() {
     if (!this._selectedFilename) return;
     if (confirm("Permanently delete " + this._selectedFilename + "?")) {
-      this.hass.callService("snapmaker_u1", "delete_file", {
-        ip_address: this._getIpFromEntity(),
-        filename: this._selectedFilename
-      });
-      this._showToast("File Deleted", this._selectedFilename + " removed.");
+      const filename = this._selectedFilename;
       this._selectedFilename = null;
+      this.hass.callService("snapmaker_u1", "delete_file", { ip_address: this._getIpFromEntity(), filename: filename })
+        .then(() => this._showToast("File Deleted", filename + " removed."))
+        .catch(e => this._showToast("Not Deleted", e.message || "The printer refused it.", true));
     }
   }
 
-  async _launchJob() {
+  _closeModal() {
+    // Back to the file list, otherwise Delete and Launch stay off after an upload
+    if (this._modalMode === 'upload') { this._selectedFilename = null; this._pendingFileObj = null; }
+    this._modalMode = null;
     this._showModal = false;
+  }
 
-    if (this._modalMode === 'internal') {
-      this._showToast("Starting Print", "Launching " + this._selectedFilename + "...");
-      this.hass.callService("snapmaker_u1", "start_print_job", {
-        ip_address: this._getIpFromEntity(), filename: this._selectedFilename,
-        bed_leveling: this._bedLeveling, timelapse: this._timelapse, multicolor: this._multiColor,
-        t0_map: this._t0, t1_map: this._t1, t2_map: this._t2, t3_map: this._t3,
-        is_upload_flow: false
-      });
-    } else if (this._modalMode === 'upload' && this._pendingFileObj) {
-      this._showToast("Uploading...", "Sending " + this._pendingFileObj.name + " to printer...");
+  async _launchJob() {
+    const file = this._modalMode === 'upload' ? this._pendingFileObj : null;
+    let filename = this._selectedFilename;
+    const job = {
+      ip_address: this._getIpFromEntity(),
+      bed_leveling: this._bedLeveling, timelapse: this._timelapse, multicolor: this._multiColor,
+      t0_map: this._t0, t1_map: this._t1, t2_map: this._t2, t3_map: this._t3
+    };
+    this._closeModal();
+    this._selectedFilename = null;
+
+    if (file) {
+      this._showToast("Uploading...", "Sending " + file.name + " to printer...");
       const formData = new FormData();
-      formData.append("ip", this._getIpFromEntity());
-      formData.append("t0_map", this._t0);
-      formData.append("file", this._pendingFileObj);
+      formData.append("ip", job.ip_address);
+      formData.append("file", file);
       try {
-        const token = this.hass.auth?.data?.access_token || this.hass.connection?.options?.auth?.accessToken;
-        const response = await fetch("/api/snapmaker_u1/upload", { 
-          method: "POST", body: formData, headers: { "Authorization": "Bearer " + token } 
-        });
+        const response = await this.hass.fetchWithAuth("/api/snapmaker_u1/upload", { method: "POST", body: formData });
         const result = await response.json();
-        if (result && result.item) {
-          this._showToast("Upload Complete", "Starting print job...");
-          this.hass.callService("snapmaker_u1", "start_print_job", {
-            ip_address: this._getIpFromEntity(), filename: result.item.path,
-            bed_leveling: this._bedLeveling, timelapse: this._timelapse, multicolor: this._multiColor,
-            t0_map: this._t0, t1_map: this._t1, t2_map: this._t2, t3_map: this._t3,
-            is_upload_flow: true
-          });
-        } else {
-          this._showToast("Upload Failed", "Printer rejected the file.", true);
+        if (!result || !result.item) {
+          this._showToast("Upload Failed", result?.error?.message || result?.error || "Printer rejected the file.", true);
+          return;
         }
-      } catch (error) { 
-        this._showToast("Upload Error", error.message, true); 
+        filename = result.item.path;
+      } catch (error) {
+        this._showToast("Upload Error", error.message, true);
+        return;
       }
     }
-    this._pendingFileObj = null;
-    this._selectedFilename = null;
+
+    this._showToast(file ? "Upload Complete" : "Starting Print", "Launching " + filename + "...");
+    try {
+      await this.hass.callService("snapmaker_u1", "start_print_job", { ...job, filename: filename });
+    } catch (e) { this._showToast("Print Not Started", e.message || "The printer refused it.", true); }
   }
 
   render() {
@@ -1010,45 +1017,45 @@ class SnapmakerStorageCard extends SnapmakerBaseCard {
                 <div>
                   <div style="font-size:11px; margin-bottom:2px;">Map T0 (Main) To:</div>
                   <select class="map-select" @change=${e => this._t0 = Number(e.target.value)}>
-                    <option value="0" selected>Tool 1 (${mat1})</option>
-                    <option value="1">Tool 2 (${mat2})</option>
-                    <option value="2">Tool 3 (${mat3})</option>
-                    <option value="3">Tool 4 (${mat4})</option>
+                    <option value="0" ?selected=${this._t0 === 0}>Tool 1 (${mat1})</option>
+                    <option value="1" ?selected=${this._t0 === 1}>Tool 2 (${mat2})</option>
+                    <option value="2" ?selected=${this._t0 === 2}>Tool 3 (${mat3})</option>
+                    <option value="3" ?selected=${this._t0 === 3}>Tool 4 (${mat4})</option>
                   </select>
                 </div>
                 ${this._multiColor ? html`
                   <div>
                     <div style="font-size:11px; margin-bottom:2px;">Map T1 To:</div>
                     <select class="map-select" @change=${e => this._t1 = Number(e.target.value)}>
-                      <option value="0">Tool 1 (${mat1})</option>
-                      <option value="1" selected>Tool 2 (${mat2})</option>
-                      <option value="2">Tool 3 (${mat3})</option>
-                      <option value="3">Tool 4 (${mat4})</option>
+                      <option value="0" ?selected=${this._t1 === 0}>Tool 1 (${mat1})</option>
+                      <option value="1" ?selected=${this._t1 === 1}>Tool 2 (${mat2})</option>
+                      <option value="2" ?selected=${this._t1 === 2}>Tool 3 (${mat3})</option>
+                      <option value="3" ?selected=${this._t1 === 3}>Tool 4 (${mat4})</option>
                     </select>
                   </div>
                   <div>
                     <div style="font-size:11px; margin-bottom:2px;">Map T2 To:</div>
                     <select class="map-select" @change=${e => this._t2 = Number(e.target.value)}>
-                      <option value="0">Tool 1 (${mat1})</option>
-                      <option value="1">Tool 2 (${mat2})</option>
-                      <option value="2" selected>Tool 3 (${mat3})</option>
-                      <option value="3">Tool 4 (${mat4})</option>
+                      <option value="0" ?selected=${this._t2 === 0}>Tool 1 (${mat1})</option>
+                      <option value="1" ?selected=${this._t2 === 1}>Tool 2 (${mat2})</option>
+                      <option value="2" ?selected=${this._t2 === 2}>Tool 3 (${mat3})</option>
+                      <option value="3" ?selected=${this._t2 === 3}>Tool 4 (${mat4})</option>
                     </select>
                   </div>
                   <div>
                     <div style="font-size:11px; margin-bottom:2px;">Map T3 To:</div>
                     <select class="map-select" @change=${e => this._t3 = Number(e.target.value)}>
-                      <option value="0">Tool 1 (${mat1})</option>
-                      <option value="1">Tool 2 (${mat2})</option>
-                      <option value="2">Tool 3 (${mat3})</option>
-                      <option value="3" selected>Tool 4 (${mat4})</option>
+                      <option value="0" ?selected=${this._t3 === 0}>Tool 1 (${mat1})</option>
+                      <option value="1" ?selected=${this._t3 === 1}>Tool 2 (${mat2})</option>
+                      <option value="2" ?selected=${this._t3 === 2}>Tool 3 (${mat3})</option>
+                      <option value="3" ?selected=${this._t3 === 3}>Tool 4 (${mat4})</option>
                     </select>
                   </div>
                 ` : ''}
               </div>
 
               <div class="modal-actions">
-                <button class="btn btn-cancel" @click=${() => this._showModal = false}>Cancel</button>
+                <button class="btn btn-cancel" @click=${this._closeModal}>Cancel</button>
                 <button class="btn btn-launch" @click=${this._launchJob}>Launch Print</button>
               </div>
             </div>
@@ -1164,7 +1171,7 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
             this._targetFilaments = [{ color: '#1A1A1A', type: 'PLA', name: 'Filament 1' }, { color: '#FF0000', type: 'PLA', name: 'Filament 2' }, { color: '#FFFFFF', type: 'PLA', name: 'Filament 3' }, { color: '#FFFF00', type: 'PLA', name: 'Filament 4' }];
           }
         }
-        this._converterLog = "";
+        this._converterLog = projFile ? "" : "❌ This 3MF has no slicer settings in it, so it can't be converted.";
       } catch (err) {
         this._converterLog = "Loaded file successfully (fallback).";
         this._bambuFileColors = ['#1A1A1A', '#FF0000', '#FFFFFF', '#FFFF00'];
@@ -1355,10 +1362,10 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
       return result;
     };
 
-    proj["filament_colour"] = padAll(proj["filament_colour"], u1ColorsHex7[0]);
-    proj["filament_multi_colors"] = padAll(proj["filament_multi_colors"], u1ColorsHex7[0]);
-    proj["extruder_colour"] = padAll(proj["extruder_colour"], u1ColorsHex7[0]);
-    proj["filament_type"] = padAll(proj["filament_type"], "PLA");
+    proj["filament_colour"] = u1ColorsHex7;
+    proj["filament_multi_colors"] = u1ColorsHex7;
+    proj["extruder_colour"] = u1ColorsHex7;
+    proj["filament_type"] = u1Types;
     
     proj["filament_preset"] = u1PresetsClean;
     proj["filament_settings_id"] = u1PresetsClean;
@@ -1503,8 +1510,10 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
       this._isConverting = false;
       this.requestUpdate();
       
-      setTimeout(() => { 
-        this._converterFile = null; 
+      const doneFile = this._converterFile;
+      setTimeout(() => {
+        if (this._converterFile !== doneFile || this._isConverting) return; // another file was picked meanwhile
+        this._converterFile = null;
         this._converterLog = ''; 
         this._bambuFileColors = []; 
         this._targetFilaments = []; 
@@ -1569,21 +1578,14 @@ class SnapmakerConverterCard extends SnapmakerBaseCard {
                     style="width: 32px; height: 32px; border: none; border-radius: 4px; cursor: pointer; padding: 0; background: transparent;"
                   />
                   <select 
-                    .value=${this._targetFilaments[idx]?.type || 'PLA'}
                     @change=${(e) => {
                       this._targetFilaments[idx].type = e.target.value;
                       this.requestUpdate();
                     }}
                     style="padding: 6px; background: var(--card-background-color); color: var(--primary-text-color); border: 1px solid var(--divider-color); border-radius: 4px; font-size: 13px; outline: none;"
                   >
-                    <option value="PLA">PLA</option>
-                    <option value="PETG">PETG</option>
-                    <option value="ABS">ABS</option>
-                    <option value="TPU">TPU</option>
-                    <option value="ASA">ASA</option>
-                    <option value="PA-CF">PA-CF</option>
-                    <option value="PLA-CF">PLA-CF</option>
-                    <option value="PETG-CF">PETG-CF</option>
+                    ${[...new Set(["PLA", "PETG", "ABS", "TPU", "ASA", "PA-CF", "PLA-CF", "PETG-CF", this._targetFilaments[idx]?.type || "PLA"])].map(t => html`
+                      <option value=${t} ?selected=${t === (this._targetFilaments[idx]?.type || "PLA")}>${t}</option>`)}
                   </select>
                 </div>
               </div>

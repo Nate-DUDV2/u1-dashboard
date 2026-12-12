@@ -1,0 +1,22 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect your Snapmaker U1",
+        "description": "Enter the printer's IP address. You can find it in the network settings on the printer's screen.",
+        "data": {
+          "ip_address": "IP address"
+        }
+      }
+    },
+    "error": {
+      "invalid_ip": "That is not an IP address. It should look like 192.168.1.50.",
+      "cannot_connect": "Could not reach a printer at that address. Check that it is on and connected to the same network.",
+      "not_ready": "The printer answered but is still starting up. Try again in a minute.",
+      "not_u1": "That printer is not a Snapmaker U1."
+    },
+    "abort": {
+      "already_configured": "That printer is already set up."
+    }
+  }
+}
