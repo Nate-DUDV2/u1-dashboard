@@ -6,7 +6,7 @@ A standalone, cross-platform desktop control panel and **Home Assistant Integrat
 ## ⚠️ IMPORTANT REQUIREMENT
 **This dashboard works with both stock Snapmaker firmware and the Extended Firmware.** It detects which one your printer runs. On stock firmware the case camera updates about twice a second instead of streaming video, and the USB camera and Firmware Config page are not available, because only the Extended Firmware has them.
 
-For the Extended Firmware, you can download our pre-compiled `v4.5-NatesPrintShop-Extended.bin` file directly from our [Releases Page](https://github.com/Nate-DUDV2/u1-dashboard/releases), or visit the upstream repository here: 👉 [SnapmakerU1-Extended-Firmware by paxx12](https://github.com/paxx12/SnapmakerU1-Extended-Firmware)
+For the Extended Firmware, you can download our pre-compiled `v6.1-NatesPrintShop-Stock.bin` file directly from our [Releases Page](https://github.com/Nate-DUDV2/u1-dashboard/releases), or visit the upstream repository here: 👉 [SnapmakerU1-Extended-Firmware by paxx12](https://github.com/paxx12/SnapmakerU1-Extended-Firmware)
 
 ---
 
@@ -45,10 +45,12 @@ You can run this custom dashboard natively inside Home Assistant as a blazing-fa
 ---
 
 ## 💻 Standalone Desktop Application
-Prefer running the dashboard outside Home Assistant? Download pre-built standalone binaries directly from our [Releases Page](https://github.com/Nate-DUDV2/u1-dashboard/releases).
+Prefer running the dashboard outside Home Assistant? Download the installer for your computer from the [Releases Page](https://github.com/Nate-DUDV2/u1-dashboard/releases).
 
-1. Download the latest release `.zip` for your operating system.
-2. Extract the folder.
-3. **Windows:** Run `Snapmaker U1 Dashboard.exe`.
-4. **Linux:** Grant execute permissions (`chmod +x`) and run the binary executable.
-5. **macOS:** Right-click the app and select **Open** to bypass initial unsigned Gatekeeper prompts.
+* **Windows 10/11:** run `Windows-Setup.exe`. If SmartScreen appears, click **More info > Run anyway**.
+* **Mac (Apple Silicon or Intel):** open `Mac.dmg` and drag the app to Applications. The first time, macOS blocks it: go to **System Settings > Privacy & Security** and click **Open Anyway**. Click **Allow** when it asks about your local network, or it can't reach the printer.
+* **Ubuntu, Debian, Mint:** install the `.deb` (`amd64` for Intel/AMD).
+* **Other Linux:** allow the `.AppImage` to run as a program, then open it. If nothing happens, install `libfuse2`.
+
+### Building it yourself
+`npm install`, then `npm run dist:win`, `npm run dist:mac` (on a Mac) or `npm run dist:linux`. The installers land in `dist-desktop`. GitHub also builds and tests all of them on every push, and pushing a version tag puts them in a draft release.

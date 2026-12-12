@@ -1,0 +1,117 @@
+# Builds the desktop installers, installs each one on a real machine and checks that it works.
+# Pushing a version tag (v4.1.0) also puts the tested installers in a draft release.
+name: Desktop app
+
+on:
+  push:
+    branches: ['**']
+    tags: ['v*']
+    paths: ['src/**', 'public/**', 'index.html', 'main.cjs', 'package.json', 'package-lock.json', 'build/**', 'scripts/**', '.github/workflows/desktop.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: win, os: windows-latest }
+          - { name: mac, os: macos-latest }
+          - { name: linux, os: ubuntu-24.04 }
+    name: Build ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci --no-fund --no-audit
+      - run: npm run dist:${{ matrix.name }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-${{ matrix.name }}
+          path: |
+            dist-desktop/*.exe
+            dist-desktop/*.dmg
+            dist-desktop/*.deb
+            dist-desktop/*.AppImage
+          if-no-files-found: error
+
+  test:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Windows, os: windows-latest, from: win }
+          - { name: Windows on ARM, os: windows-11-arm, from: win }
+          - { name: Mac Apple Silicon, os: macos-15, from: mac }
+          - { name: Mac Intel, os: macos-15-intel, from: mac }
+          - { name: Linux, os: ubuntu-24.04, from: linux, deb: amd64, appimage: x86_64 }
+          - { name: Linux on ARM, os: ubuntu-24.04-arm, from: linux, deb: arm64, appimage: arm64 }
+    name: Test on ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: 'installer-${{ matrix.from }}', path: installer }
+
+      - name: Install and test (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem installer -Filter *.exe
+          Start-Process $setup.FullName -ArgumentList '/S' -Wait
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter 'Snapmaker U1 Dashboard.exe' | Select-Object -First 1
+          node scripts/test-app.mjs $app.FullName
+
+      - name: Install and test (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil attach installer/*.dmg -nobrowse -mountpoint /tmp/u1
+          cp -R "/tmp/u1/Snapmaker U1 Dashboard.app" /Applications/
+          hdiutil detach /tmp/u1
+          codesign --verify --deep --strict --verbose=2 "/Applications/Snapmaker U1 Dashboard.app"
+          node scripts/test-app.mjs "/Applications/Snapmaker U1 Dashboard.app/Contents/MacOS/Snapmaker U1 Dashboard"
+
+      - name: Install and test (Linux .deb)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && sudo apt-get install -y -q xvfb ./installer/*-${{ matrix.deb }}.deb
+          xvfb-run -a node scripts/test-app.mjs "/opt/Snapmaker U1 Dashboard/u1-dashboard"
+
+      - name: Test (Linux AppImage)
+        if: runner.os == 'Linux'
+        run: |
+          chmod +x installer/*.AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 xvfb-run -a node scripts/test-app.mjs "$(ls "$PWD"/installer/*-${{ matrix.appimage }}.AppImage)"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: 'picture ${{ matrix.name }}', path: app.png, if-no-files-found: ignore }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    name: Draft release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { pattern: 'installer-*', path: installer, merge-multiple: true }
+      - name: Add the installers to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          test "$TAG" = "v$(node -p "require('./package.json').version")" || { echo "The tag must match the version in package.json"; exit 1; }
+          (cd installer && sha256sum * | tee SHA256SUMS.txt)
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --draft --title "Snapmaker U1 Dashboard $TAG" --notes-file .github/release-notes.md
+          gh release upload "$TAG" installer/* --clobber

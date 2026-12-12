@@ -6,6 +6,7 @@ function createWindow() {
     width: 1200,
     height: 850,
     title: "Snapmaker U1 Dashboard", // Set your app name here
+    icon: path.join(__dirname, 'dist', 'logo.png'), // Linux shows this in the taskbar
     autoHideMenuBar: true, // Hides the top browser menu bar
     webPreferences: {
       nodeIntegration: false,

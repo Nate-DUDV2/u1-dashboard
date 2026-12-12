@@ -1,11 +1,14 @@
 {
   "name": "u1-dashboard",
   "private": true,
-  "version": "1.0.0",
+  "version": "4.1.0",
   "type": "module",
   "main": "main.cjs",
-  "author": "Nates Print Shop",
-  "description": "Snapmaker U1 Dashboard Control Panel",
+  "desktopName": "u1-dashboard.desktop",
+  "author": {
+    "name": "Nates Print Shop"
+  },
+  "description": "Control panel for Snapmaker U1 3D printers",
   "homepage": "https://Nate-DUDV2.github.io/u1-dashboard",
   "scripts": {
     "dev": "vite",
@@ -13,20 +16,96 @@
     "lint": "eslint .",
     "preview": "vite preview",
     "electron:start": "electron .",
-    "make": "vite build && electron-packager . \"Snapmaker U1 Dashboard\" --platform=win32,darwin,linux --arch=x64,arm64 --out=dist-desktop --overwrite --electron-version=30.0.0",
     "predeploy": "npm run build",
-    "deploy": "gh-pages -d dist"
-  },
-  "dependencies": {
-    "jszip": "^3.10.1",
-    "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "deploy": "gh-pages -d dist",
+    "dist:win": "vite build && electron-builder --win --publish never",
+    "dist:mac": "vite build && electron-builder --mac --publish never",
+    "dist:linux": "vite build && electron-builder --linux deb --x64 --arm64 --publish never && electron-builder --linux AppImage --x64 --arm64 -c.afterPack=build/appimage-sandbox.cjs --publish never",
+    "test:app": "node scripts/test-app.mjs"
   },
   "devDependencies": {
     "@vitejs/plugin-react": "^4.3.1",
-    "electron": "^30.0.0",
-    "electron-packager": "^17.1.2",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
     "gh-pages": "^6.3.0",
+    "jszip": "^3.10.1",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
     "vite": "^5.4.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Nate-DUDV2/u1-dashboard.git"
+  },
+  "build": {
+    "appId": "com.natesprintshop.u1dashboard",
+    "productName": "Snapmaker U1 Dashboard",
+    "asar": true,
+    "directories": {
+      "output": "dist-desktop",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.cjs",
+      "dist/**/*",
+      "package.json"
+    ],
+    "icon": "build/icon.png",
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64",
+            "arm64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Snapmaker-U1-Dashboard-${version}-Windows-Setup.${ext}",
+      "shortcutName": "Snapmaker U1 Dashboard"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.utilities",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "Snapmaker-U1-Dashboard-${version}-Mac.${ext}",
+      "extendInfo": {
+        "NSLocalNetworkUsageDescription": "Snapmaker U1 Dashboard connects to your 3D printers on your home network."
+      }
+    },
+    "linux": {
+      "category": "Utility",
+      "maintainer": "Nates Print Shop <nate-dudv2@users.noreply.github.com>",
+      "artifactName": "Snapmaker-U1-Dashboard-${version}-Linux-${arch}.${ext}",
+      "synopsis": "Control panel for Snapmaker U1 3D printers",
+      "syncDesktopName": true
+    },
+    "deb": {
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1",
+        "libsecret-1-0",
+        "libgbm1",
+        "libasound2t64 | libasound2"
+      ]
+    }
   }
 }
